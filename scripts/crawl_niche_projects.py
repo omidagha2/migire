@@ -3,10 +3,11 @@
 Niche Startup & Project Web Crawler for Migireh? (میگیره؟)
 ----------------------------------------------------------
 Supports:
-  --mode english  : Crawls niche micro-SaaS, dev-tools & AI startups from Show HN,
-                    GitHub niche topics, and live product landing pages.
-  --mode persian  : Crawls Iranian startups, apps & niche SaaS from Cafebazaar,
-                    Myket, Jobinja company profiles, Shanbe/Digiato & live homepages.
+  --mode english  : Crawls niche micro-SaaS, dev-tools & AI startups from Hacker News
+                    Show HN (plus user comments), GitHub repositories, YC Open Directory,
+                    and live product landing pages.
+  --mode persian  : Crawls real Iranian apps, startups & user reviews from Cafebazaar's
+                    Search/Details/Review APIs, Digiato startup posts, and live websites.
   --mode both     : Runs both modes sequentially.
 
 Extracts structured fields + 768-dim L2-normalized Gemini embeddings matching
@@ -25,7 +26,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote_plus, urljoin, urlparse
+from urllib.parse import quote_plus, urlparse
 
 import psycopg
 import requests
@@ -38,26 +39,32 @@ load_dotenv()
 
 HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (compatible; MigirehMarketCrawler/1.0; "
-        "+https://migireh.local/crawler)"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ),
     "Accept-Language": "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 DEFAULT_ENGLISH_QUERIES = [
-    "niche b2b micro saas workflow",
-    "vertical ai tool clinic dental legal construction",
-    "developer tool compliance monitoring observability",
-    "ecommerce merchant automation whatsapp instagram",
-    "freelancer invoicing scheduling booking saas",
+    "clinic",
+    "invoice",
+    "saas",
+    "scheduling",
+    "legal",
+    "crm",
+    "whatsapp",
+    "ai",
 ]
 
 DEFAULT_PERSIAN_QUERIES = [
-    "نوبت دهی آنلاین کلینیک پزشک",
-    "مدیریت سفارش فروشگاه اینستاگرام حسابداری",
-    "آموزش آنلاین زبان هوش مصنوعی",
-    "رزرو اقامتگاه گردشگری بوم گردی",
-    "پلتفرم خدمات منزل تعمیر کار فریلنسر",
+    "نوبت دهی",
+    "کلینیک",
+    "حسابداری",
+    "فروشگاه",
+    "آموزش زبان",
+    "اقامتگاه",
+    "هوش مصنوعی",
+    "خدمات منزل",
 ]
 
 EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
@@ -82,8 +89,17 @@ def l2_normalize(vec: list[float]) -> list[float]:
     return [v / norm for v in vec]
 
 
+def clean_html_text(raw_html: str) -> str:
+    if not raw_html:
+        return ""
+    soup = BeautifulSoup(raw_html, "html.parser")
+    return re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+
+
 def fetch_html_context(url: str, timeout: int = 10) -> tuple[str, str]:
     """Fetch a live webpage and return (meta_title, clean_body_text)."""
+    if not url or not url.startswith("http"):
+        return "", ""
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
         if resp.status_code >= 400 or "text/html" not in resp.headers.get("Content-Type", ""):
@@ -120,7 +136,7 @@ def fetch_html_context(url: str, timeout: int = 10) -> tuple[str, str]:
 # ENGLISH MODE DISCOVERY SOURCES
 # ---------------------------------------------------------------------------
 
-def crawl_hacker_news_show_hn(query: str, per_query: int = 12) -> list[RawCandidate]:
+def crawl_hacker_news_show_hn(query: str, per_query: int = 10) -> list[RawCandidate]:
     """Discover real niche projects from Show HN via Algolia's public API + live homepage."""
     candidates: list[RawCandidate] = []
     api_url = (
@@ -131,6 +147,7 @@ def crawl_hacker_news_show_hn(query: str, per_query: int = 12) -> list[RawCandid
         resp = requests.get(api_url, headers=HEADERS, timeout=12)
         resp.raise_for_status()
         hits = resp.json().get("hits", [])
+        print(f"[EN][HN] Query '{query}' -> {len(hits)} hits")
     except Exception as exc:
         print(f"[EN][HN] Failed for '{query}': {exc}")
         return candidates
@@ -152,17 +169,15 @@ def crawl_hacker_news_show_hn(query: str, per_query: int = 12) -> list[RawCandid
                 )
                 if item_resp.ok:
                     for child in item_resp.json().get("children", [])[:8]:
-                        raw_html = child.get("text") or ""
-                        clean_text = BeautifulSoup(raw_html, "html.parser").get_text(" ", strip=True)
+                        clean_text = clean_html_text(child.get("text") or "")
                         if len(clean_text) > 35:
                             comments.append(clean_text[:450])
             except Exception:
                 pass
 
         _, page_text = fetch_html_context(url)
-        snippet = page_text or (hit.get("story_text") or "")
-        if len(snippet.strip()) < 30:
-            snippet = title
+        story_text = clean_html_text(hit.get("story_text") or "")
+        snippet = page_text or story_text or title
 
         candidates.append(
             RawCandidate(
@@ -174,12 +189,69 @@ def crawl_hacker_news_show_hn(query: str, per_query: int = 12) -> list[RawCandid
                 comments=comments,
             )
         )
-        time.sleep(0.3)
+        time.sleep(0.25)
 
     return candidates
 
 
-def crawl_github_niche_tools(query: str, per_query: int = 8) -> list[RawCandidate]:
+def crawl_yc_directory(query: str, per_query: int = 8) -> list[RawCandidate]:
+    """Discover real startups (including inactive/acquired) matching query from YC OSS directory."""
+    candidates: list[RawCandidate] = []
+    try:
+        resp = requests.get(
+            "https://yc-oss.github.io/api/companies/all.json",
+            headers=HEADERS,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        all_companies = resp.json()
+    except Exception as exc:
+        print(f"[EN][YC] Failed to fetch directory: {exc}")
+        return candidates
+
+    terms = [t.lower() for t in query.split() if len(t) >= 2]
+    matches = []
+    for comp in all_companies:
+        haystack = " ".join(
+            [
+                str(comp.get("name") or ""),
+                str(comp.get("one_liner") or ""),
+                str(comp.get("long_description") or ""),
+                " ".join(comp.get("tags") or []),
+                str(comp.get("industry") or ""),
+            ]
+        ).lower()
+        if all(t in haystack for t in terms):
+            matches.append(comp)
+        if len(matches) >= per_query:
+            break
+
+    print(f"[EN][YC] Query '{query}' -> {len(matches)} matches")
+    for comp in matches:
+        website = comp.get("website") or ""
+        status = comp.get("status") or "Active"
+        snippet = (
+            f"Name: {comp.get('name')}\n"
+            f"Status: {status}\n"
+            f"Batch: {comp.get('batch')}\n"
+            f"Stage: {comp.get('stage')}\n"
+            f"One-liner: {comp.get('one_liner')}\n"
+            f"Description: {comp.get('long_description')}\n"
+            f"Tags: {', '.join(comp.get('tags') or [])}"
+        )
+        candidates.append(
+            RawCandidate(
+                source="Y Combinator Directory",
+                market_origin="global",
+                title=str(comp.get("name") or ""),
+                url=website or f"https://www.ycombinator.com/companies/{comp.get('slug', '')}",
+                snippet=snippet[:3500],
+            )
+        )
+    return candidates
+
+
+def crawl_github_niche_tools(query: str, per_query: int = 6) -> list[RawCandidate]:
     """Discover open-source / commercial-OSS niche SaaS tools via GitHub search."""
     candidates: list[RawCandidate] = []
     api_url = (
@@ -193,8 +265,10 @@ def crawl_github_niche_tools(query: str, per_query: int = 8) -> list[RawCandidat
     try:
         resp = requests.get(api_url, headers=headers, timeout=12)
         if not resp.ok:
+            print(f"[EN][GitHub] HTTP {resp.status_code} for '{query}'")
             return candidates
         items = resp.json().get("items", [])
+        print(f"[EN][GitHub] Query '{query}' -> {len(items)} repos")
     except Exception as exc:
         print(f"[EN][GitHub] Failed for '{query}': {exc}")
         return candidates
@@ -217,7 +291,7 @@ def crawl_github_niche_tools(query: str, per_query: int = 8) -> list[RawCandidat
                 snippet=snippet[:3500],
             )
         )
-        time.sleep(0.25)
+        time.sleep(0.2)
 
     return candidates
 
@@ -226,153 +300,173 @@ def crawl_github_niche_tools(query: str, per_query: int = 8) -> list[RawCandidat
 # PERSIAN MODE DISCOVERY SOURCES
 # ---------------------------------------------------------------------------
 
-def crawl_cafebazaar_search(query: str, per_query: int = 10) -> list[RawCandidate]:
-    """Scrape Persian Android apps & reviews from Cafebazaar public HTML pages."""
+def crawl_cafebazaar_api(query: str, per_query: int = 10) -> list[RawCandidate]:
+    """Discover real Iranian apps, descriptions, homepages & user reviews via Cafebazaar's JSON API."""
     candidates: list[RawCandidate] = []
-    search_url = f"https://cafebazaar.ir/search?q={quote_plus(query)}"
+    api_headers = {**HEADERS, "Content-Type": "application/json"}
+    props = {
+        "language": 2,
+        "clientID": "web",
+        "deviceID": "web",
+        "clientVersion": "1.0",
+    }
+
     try:
-        resp = requests.get(search_url, headers=HEADERS, timeout=12)
-        if not resp.ok:
-            return candidates
-        soup = BeautifulSoup(resp.text, "html.parser")
+        search_resp = requests.post(
+            "https://api.cafebazaar.ir/rest-v1/process/SearchBodyV2Request",
+            headers=api_headers,
+            json={
+                "properties": props,
+                "singleRequest": {
+                    "searchRequest": {
+                        "query": query,
+                        "offset": 0,
+                        "entityType": "APP",
+                    }
+                },
+            },
+            timeout=12,
+        )
+        search_resp.raise_for_status()
+        rows = (
+            search_resp.json()
+            .get("singleReply", {})
+            .get("searchReply", {})
+            .get("resultRows", [])
+        )
+        apps = [r["app"] for r in rows if isinstance(r, dict) and r.get("app")]
+        print(f"[FA][Cafebazaar] Query '{query}' -> {len(apps)} apps")
     except Exception as exc:
         print(f"[FA][Cafebazaar] Search failed for '{query}': {exc}")
         return candidates
 
-    seen_links: set[str] = set()
-    app_links: list[str] = []
-    for a in soup.find_all("a", href=True):
-        href = str(a["href"])
-        if href.startswith("/app/"):
-            full_url = urljoin("https://cafebazaar.ir", href.split("?")[0])
-            if full_url not in seen_links:
-                seen_links.add(full_url)
-                app_links.append(full_url)
-        if len(app_links) >= per_query:
-            break
-
-    for app_url in app_links:
-        try:
-            app_resp = requests.get(app_url, headers=HEADERS, timeout=10)
-            if not app_resp.ok:
-                continue
-            app_soup = BeautifulSoup(app_resp.text, "html.parser")
-            h1 = app_soup.find("h1")
-            title = h1.get_text(" ", strip=True) if h1 else ""
-            if not title:
-                title_tag = app_soup.title.string if app_soup.title else ""
-                title = (title_tag or "").split("|")[0].strip()
-
-            _, body_text = fetch_html_context(app_url)
-            # Extract user reviews if present in HTML
-            reviews: list[str] = []
-            for p in app_soup.find_all(["p", "div"], class_=re.compile(r"comment|review", re.I)):
-                txt = p.get_text(" ", strip=True)
-                if 20 < len(txt) < 400 and txt not in reviews:
-                    reviews.append(txt)
-                if len(reviews) >= 5:
-                    break
-
-            if title:
-                candidates.append(
-                    RawCandidate(
-                        source="Cafebazaar",
-                        market_origin="iranian",
-                        title=title,
-                        url=app_url,
-                        snippet=body_text[:3500],
-                        comments=reviews,
-                    )
-                )
-        except Exception:
+    for app in apps[:per_query]:
+        pkg = app.get("packageName")
+        if not pkg:
             continue
-        time.sleep(0.4)
+
+        title = app.get("name") or pkg
+        short_desc = app.get("shortDescription") or ""
+        full_desc = ""
+        homepage = ""
+        rate = app.get("rate")
+        installs = f"{app.get('installCountVerbose', '')}{app.get('installCountVerboseLabel', '')}"
+        category = app.get("category") or ""
+        price_str = app.get("priceString") or ""
+
+        # Fetch full Persian description + homepage URL
+        try:
+            det_resp = requests.post(
+                "https://api.cafebazaar.ir/rest-v1/process/AppDetailsV2Request",
+                headers=api_headers,
+                json={
+                    "properties": props,
+                    "singleRequest": {"appDetailsV2Request": {"packageName": pkg}},
+                },
+                timeout=10,
+            )
+            if det_resp.ok:
+                meta = (
+                    det_resp.json()
+                    .get("singleReply", {})
+                    .get("appDetailsV2Reply", {})
+                    .get("meta", {})
+                )
+                if meta.get("name"):
+                    title = meta["name"]
+                if meta.get("shortDescription"):
+                    short_desc = meta["shortDescription"]
+                full_desc = clean_html_text(meta.get("description") or "")
+                homepage = meta.get("homepageUrl") or ""
+        except Exception:
+            pass
+
+        # Fetch genuine Persian user reviews/complaints
+        comments: list[str] = []
+        try:
+            rev_resp = requests.post(
+                "https://api.cafebazaar.ir/rest-v1/process/ReviewRequest",
+                headers=api_headers,
+                json={
+                    "properties": props,
+                    "singleRequest": {
+                        "reviewRequest": {"packageName": pkg, "start": 0, "end": 8}
+                    },
+                },
+                timeout=10,
+            )
+            if rev_resp.ok:
+                reviews = (
+                    rev_resp.json()
+                    .get("singleReply", {})
+                    .get("reviewReply", {})
+                    .get("reviews", [])
+                )
+                for rev in reviews:
+                    c_text = str(rev.get("comment") or "").strip()
+                    if len(c_text) >= 20:
+                        comments.append(c_text[:450])
+        except Exception:
+            pass
+
+        snippet = (
+            f"App: {title}\n"
+            f"Package: {pkg}\n"
+            f"Category: {category}\n"
+            f"Rating: {rate}/5 | Installs: {installs} | Price: {price_str}\n"
+            f"Homepage: {homepage}\n"
+            f"Summary: {short_desc}\n"
+            f"Description: {full_desc}"
+        )
+
+        candidates.append(
+            RawCandidate(
+                source="Cafebazaar",
+                market_origin="iranian",
+                title=title,
+                url=homepage or f"https://cafebazaar.ir/app/{pkg}",
+                snippet=snippet[:3500],
+                comments=comments,
+            )
+        )
+        time.sleep(0.3)
 
     return candidates
 
 
-def crawl_myket_search(query: str, per_query: int = 8) -> list[RawCandidate]:
-    """Scrape Persian mobile products from Myket public HTML pages."""
+def crawl_digiato_startups(query: str, per_query: int = 5) -> list[RawCandidate]:
+    """Discover Iranian startup spotlights from Digiato's public WordPress JSON API."""
     candidates: list[RawCandidate] = []
-    search_url = f"https://myket.ir/search/{quote_plus(query)}"
+    api_url = (
+        f"https://digiato.com/wp-json/wp/v2/posts"
+        f"?search={quote_plus(query)}&per_page={per_query}"
+    )
     try:
-        resp = requests.get(search_url, headers=HEADERS, timeout=12)
+        resp = requests.get(api_url, headers=HEADERS, timeout=12)
         if not resp.ok:
             return candidates
-        soup = BeautifulSoup(resp.text, "html.parser")
+        posts = resp.json()
+        print(f"[FA][Digiato] Query '{query}' -> {len(posts)} articles")
     except Exception as exc:
-        print(f"[FA][Myket] Search failed for '{query}': {exc}")
+        print(f"[FA][Digiato] Failed for '{query}': {exc}")
         return candidates
 
-    seen_links: set[str] = set()
-    app_links: list[str] = []
-    for a in soup.find_all("a", href=True):
-        href = str(a["href"])
-        if "/app/" in href:
-            full_url = urljoin("https://myket.ir", href.split("?")[0])
-            if full_url not in seen_links:
-                seen_links.add(full_url)
-                app_links.append(full_url)
-        if len(app_links) >= per_query:
-            break
-
-    for app_url in app_links:
-        title, body_text = fetch_html_context(app_url)
-        clean_title = title.split("-")[0].split("|")[0].strip() if title else ""
-        if clean_title and len(body_text) > 50:
-            candidates.append(
-                RawCandidate(
-                    source="Myket",
-                    market_origin="iranian",
-                    title=clean_title,
-                    url=app_url,
-                    snippet=body_text[:3500],
-                )
+    for post in posts:
+        title = clean_html_text((post.get("title") or {}).get("rendered", ""))
+        link = post.get("link") or ""
+        excerpt = clean_html_text((post.get("excerpt") or {}).get("rendered", ""))
+        content = clean_html_text((post.get("content") or {}).get("rendered", ""))
+        if not title or not link:
+            continue
+        candidates.append(
+            RawCandidate(
+                source="Digiato",
+                market_origin="iranian",
+                title=title,
+                url=link,
+                snippet=f"Article: {title}\n{excerpt}\n{content}"[:3500],
             )
-        time.sleep(0.4)
-
-    return candidates
-
-
-def crawl_jobinja_companies(query: str, per_query: int = 8) -> list[RawCandidate]:
-    """Scrape active Iranian tech companies and product profiles from Jobinja."""
-    candidates: list[RawCandidate] = []
-    search_url = f"https://jobinja.ir/companies?filters%5Bkeywords%5D%5B0%5D={quote_plus(query)}"
-    try:
-        resp = requests.get(search_url, headers=HEADERS, timeout=12)
-        if not resp.ok:
-            return candidates
-        soup = BeautifulSoup(resp.text, "html.parser")
-    except Exception as exc:
-        print(f"[FA][Jobinja] Search failed for '{query}': {exc}")
-        return candidates
-
-    seen_links: set[str] = set()
-    comp_links: list[str] = []
-    for a in soup.find_all("a", href=True):
-        href = str(a["href"])
-        if re.search(r"/companies/[^/]+$", href):
-            full_url = urljoin("https://jobinja.ir", href)
-            if full_url not in seen_links:
-                seen_links.add(full_url)
-                comp_links.append(full_url)
-        if len(comp_links) >= per_query:
-            break
-
-    for comp_url in comp_links:
-        title, body_text = fetch_html_context(comp_url)
-        clean_title = title.split("|")[0].strip() if title else ""
-        if clean_title and len(body_text) > 60:
-            candidates.append(
-                RawCandidate(
-                    source="Jobinja",
-                    market_origin="iranian",
-                    title=clean_title,
-                    url=comp_url,
-                    snippet=body_text[:3500],
-                )
-            )
-        time.sleep(0.4)
+        )
 
     return candidates
 
@@ -409,7 +503,7 @@ def structure_candidate_with_gemini(
     """Use Gemini to validate that the page is a real software/startup product and extract schema JSON."""
     prompt = f"""
 You are curating a startup & product market validation database.
-Analyze this crawled web entry and determine if it is a REAL software product, SaaS, mobile app, marketplace, or tech startup (reject blog posts, news articles, generic agencies, or tutorials).
+Analyze this crawled web entry and determine if it is a REAL software product, SaaS, mobile app, marketplace, or tech startup (reject generic news articles unless specifically spotlighting a named Iranian startup/app, tutorials, or spam).
 
 Source: {candidate.source}
 Market Origin: {candidate.market_origin}
@@ -420,12 +514,12 @@ Scraped Text:
 {candidate.snippet}
 \"\"\"
 User Comments/Reviews (if any):
-{json.dumps(candidate.comments[:5], ensure_ascii=False)}
+{json.dumps(candidate.comments[:6], ensure_ascii=False)}
 
 Return strict JSON matching:
 {{
   "is_valid_product": boolean,
-  "name": "Clean concise brand/product name (max 80 chars). For Iranian products include Persian + English transliteration if helpful, e.g. 'پذیرش۲۴ (Paziresh24)' or crisp brand name.",
+  "name": "Clean concise brand/product name (max 80 chars). For Iranian products use clear brand name e.g. 'دکترتو (Doctoreto)'.",
   "tagline": "1 crisp factual sentence explaining what the product does (Persian if market_origin=='iranian' and source text is Persian, otherwise English).",
   "keywords": ["8 to 12 distinct lowercase ENGLISH SEO-style keywords describing the core idea, workflow, user behavior, and niche intent"],
   "category_tags": ["3 to 4 concise English category tags"],
@@ -437,9 +531,9 @@ Return strict JSON matching:
   "failure_reason": "null unless shutdown or acquired due to struggle",
   "extracted_sentiments": [
     {{
-      "pain_category": "e.g. Pricing Friction, UX Complexity, Performance, Support Delay, Missing Integration",
+      "pain_category": "e.g. Pricing Friction, UX Complexity, Performance, Support Delay, Missing Integration, Trust/Moderation",
       "pain_point_summary": "concise 1-sentence summary",
-      "raw_quote": "verbatim or tightly grounded user quote from comments/reviews above (ONLY if real comments exist above; never invent quotes!)"
+      "raw_quote": "verbatim or tightly grounded user complaint from comments/reviews above (ONLY if real negative feedback/complaints exist above; never invent quotes!)"
     }}
   ]
 }}
@@ -654,7 +748,13 @@ def main() -> None:
         for q in queries:
             if len(en_batch) >= args.limit:
                 break
-            en_batch.extend(crawl_hacker_news_show_hn(q, per_query=max(4, args.limit // len(queries) + 2)))
+            en_batch.extend(
+                crawl_hacker_news_show_hn(
+                    q, per_query=max(4, min(10, args.limit - len(en_batch)))
+                )
+            )
+            if len(en_batch) < args.limit:
+                en_batch.extend(crawl_yc_directory(q, per_query=4))
             if len(en_batch) < args.limit:
                 en_batch.extend(crawl_github_niche_tools(q, per_query=4))
         candidates.extend(en_batch[: args.limit])
@@ -665,11 +765,13 @@ def main() -> None:
         for q in queries:
             if len(fa_batch) >= args.limit:
                 break
-            fa_batch.extend(crawl_cafebazaar_search(q, per_query=5))
-            if len(fa_batch) < args.limit:
-                fa_batch.extend(crawl_myket_search(q, per_query=4))
-            if len(fa_batch) < args.limit:
-                fa_batch.extend(crawl_jobinja_companies(q, per_query=4))
+            fa_batch.extend(
+                crawl_cafebazaar_api(
+                    q, per_query=max(4, min(12, args.limit - len(fa_batch)))
+                )
+            )
+            if len(fa_batch) < args.limit and args.query:
+                fa_batch.extend(crawl_digiato_startups(q, per_query=3))
         candidates.extend(fa_batch[: args.limit])
 
     # Deduplicate candidate URLs & titles before calling Gemini
