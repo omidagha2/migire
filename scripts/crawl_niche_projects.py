@@ -68,8 +68,37 @@ DEFAULT_PERSIAN_QUERIES = [
 ]
 
 EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
-EXTRACTION_MODEL = os.getenv("GEMINI_CRAWLER_MODEL", "gemini-2.5-flash")
+EXTRACTION_MODEL = os.getenv("GEMINI_CRAWLER_MODEL", "gemini-3.5-flash-lite")
 EMBEDDING_DIMENSIONS = 768
+DEFAULT_DELAY_SECONDS = 4.2
+_LAST_GEMINI_CALL_AT = 0.0
+
+
+def wait_for_rpm_slot(delay_seconds: float) -> None:
+    """Sleep if needed so consecutive Gemini requests respect the configured RPM delay."""
+    global _LAST_GEMINI_CALL_AT
+    if delay_seconds > 0 and _LAST_GEMINI_CALL_AT > 0:
+        elapsed = time.monotonic() - _LAST_GEMINI_CALL_AT
+        if elapsed < delay_seconds:
+            time.sleep(delay_seconds - elapsed)
+    _LAST_GEMINI_CALL_AT = time.monotonic()
+
+
+def call_gemini_with_retry(fn, delay_seconds: float, max_retries: int = 3):
+    """Execute a Gemini SDK call with RPM pacing and exponential backoff on 429 errors."""
+    for attempt in range(max_retries + 1):
+        wait_for_rpm_slot(delay_seconds)
+        try:
+            return fn()
+        except Exception as exc:
+            msg = str(exc).upper()
+            is_rate_limit = "429" in msg or "RESOURCE_EXHAUSTED" in msg or "QUOTA" in msg
+            if is_rate_limit and attempt < max_retries:
+                backoff = min(65.0, max(15.0, delay_seconds * 4.0) * (attempt + 1))
+                print(f"[Rate Limit] 429 hit, sleeping {backoff:.1f}s before retry...")
+                time.sleep(backoff)
+                continue
+            raise
 
 
 @dataclass
@@ -498,12 +527,15 @@ def crawl_custom_urls(urls_file: str, market_origin: str) -> list[RawCandidate]:
 # ---------------------------------------------------------------------------
 
 def structure_candidate_with_gemini(
-    ai: genai.Client, candidate: RawCandidate
+    ai: genai.Client,
+    candidate: RawCandidate,
+    model_name: str = EXTRACTION_MODEL,
+    delay_seconds: float = DEFAULT_DELAY_SECONDS,
 ) -> dict[str, Any] | None:
     """Use Gemini to validate that the page is a real software/startup product and extract schema JSON."""
     prompt = f"""
 You are curating a startup & product market validation database.
-Analyze this crawled web entry and determine if it is a REAL software product, SaaS, mobile app, marketplace, or tech startup (reject generic news articles unless specifically spotlighting a named Iranian startup/app, tutorials, or spam).
+Analyze this crawled web entry and determine if it is a REAL software product, SaaS, utility mobile app, marketplace, or tech startup (reject casual kids/arcade/simulation games like 'بازی ...', generic news articles unless spotlighting a named Iranian startup, tutorials, or spam).
 
 Source: {candidate.source}
 Market Origin: {candidate.market_origin}
@@ -539,13 +571,16 @@ Return strict JSON matching:
 }}
 """
     try:
-        resp = ai.models.generate_content(
-            model=EXTRACTION_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.1,
+        resp = call_gemini_with_retry(
+            lambda: ai.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
             ),
+            delay_seconds=delay_seconds,
         )
         data = json.loads((resp.text or "{}").strip())
         if not data.get("is_valid_product"):
@@ -563,11 +598,16 @@ Return strict JSON matching:
         return None
 
 
-def compute_embedding(ai: genai.Client, text: str) -> list[float]:
-    res = ai.models.embed_content(
-        model=EMBEDDING_MODEL,
-        contents=text.strip()[:4000],
-        config=types.EmbedContentConfig(output_dimensionality=EMBEDDING_DIMENSIONS),
+def compute_embedding(
+    ai: genai.Client, text: str, delay_seconds: float = DEFAULT_DELAY_SECONDS
+) -> list[float]:
+    res = call_gemini_with_retry(
+        lambda: ai.models.embed_content(
+            model=EMBEDDING_MODEL,
+            contents=text.strip()[:4000],
+            config=types.EmbedContentConfig(output_dimensionality=EMBEDDING_DIMENSIONS),
+        ),
+        delay_seconds=delay_seconds,
     )
     values = res.embeddings[0].values
     return l2_normalize(list(values))
@@ -598,17 +638,49 @@ def save_records_to_postgres(
     conn: psycopg.Connection,
     ai: genai.Client,
     records: list[tuple[RawCandidate, dict[str, Any]]],
-) -> tuple[int, int]:
+    update_existing: bool = False,
+    delay_seconds: float = DEFAULT_DELAY_SECONDS,
+    existing_quotes: set[str] | None = None,
+) -> tuple[int, int, int]:
     companies_inserted = 0
+    companies_updated = 0
     sentiments_inserted = 0
 
     with conn.cursor() as cur:
-        cur.execute("SELECT raw_quote FROM user_sentiment_signals")
-        existing_quotes = {row[0] for row in cur.fetchall()}
+        if existing_quotes is None:
+            cur.execute("SELECT raw_quote FROM user_sentiment_signals")
+            existing_quotes = {row[0] for row in cur.fetchall()}
+
+        conflict_clause = (
+            """
+            ON CONFLICT (name) DO UPDATE SET
+                tagline = EXCLUDED.tagline,
+                keywords = EXCLUDED.keywords,
+                keywords_embedding = EXCLUDED.keywords_embedding,
+                description_embedding = EXCLUDED.description_embedding,
+                category_tags = EXCLUDED.category_tags,
+                business_model = EXCLUDED.business_model,
+                pricing_tiers = EXCLUDED.pricing_tiers,
+                funding_stage = EXCLUDED.funding_stage,
+                estimated_revenue_arr = COALESCE(
+                    EXCLUDED.estimated_revenue_arr,
+                    companies_and_products.estimated_revenue_arr
+                ),
+                status = EXCLUDED.status,
+                market_origin = EXCLUDED.market_origin,
+                failure_reason = COALESCE(
+                    EXCLUDED.failure_reason,
+                    companies_and_products.failure_reason
+                )
+            RETURNING id, (xmax = 0) AS was_inserted
+            """
+            if update_existing
+            else "ON CONFLICT (name) DO NOTHING RETURNING id, true AS was_inserted"
+        )
 
         for candidate, item in records:
             kw_text = ", ".join(item["keywords"])
-            vec = compute_embedding(ai, kw_text)
+            vec = compute_embedding(ai, kw_text, delay_seconds=delay_seconds)
             vec_literal = format_pgvector(vec)
 
             allowed_models = {"B2B", "B2C", "B2B2C", "Marketplace", "Hardware/IoT", "Other"}
@@ -621,7 +693,7 @@ def save_records_to_postgres(
                 status = "Active"
 
             cur.execute(
-                """
+                f"""
                 INSERT INTO companies_and_products (
                     name, tagline, keywords, keywords_embedding, description_embedding,
                     category_tags, business_model, pricing_tiers, funding_stage,
@@ -632,8 +704,7 @@ def save_records_to_postgres(
                     %s, %s, %s::jsonb, %s,
                     %s, %s, %s, %s
                 )
-                ON CONFLICT (name) DO NOTHING
-                RETURNING id
+                {conflict_clause}
                 """,
                 (
                     item["name"][:255],
@@ -651,12 +722,15 @@ def save_records_to_postgres(
                     item.get("failure_reason"),
                 ),
             )
-            inserted = cur.fetchone()
-            if not inserted:
+            row = cur.fetchone()
+            if not row:
                 continue
 
-            company_id = inserted[0]
-            companies_inserted += 1
+            company_id, was_inserted = row[0], bool(row[1])
+            if was_inserted:
+                companies_inserted += 1
+            else:
+                companies_updated += 1
 
             # Insert any genuine scraped user complaints linked to this product
             if candidate.comments:
@@ -667,7 +741,11 @@ def save_records_to_postgres(
                     if not quote or len(quote) < 20 or quote in existing_quotes:
                         continue
                     sent_vec = format_pgvector(
-                        compute_embedding(ai, f"{category}: {summary}. \"{quote}\"")
+                        compute_embedding(
+                            ai,
+                            f"{category}: {summary}. \"{quote}\"",
+                            delay_seconds=delay_seconds,
+                        )
                     )
                     cur.execute(
                         """
@@ -693,7 +771,61 @@ def save_records_to_postgres(
                     sentiments_inserted += 1
 
         conn.commit()
-    return companies_inserted, sentiments_inserted
+    return companies_inserted, companies_updated, sentiments_inserted
+
+
+def backfill_missing_embeddings(
+    conn: psycopg.Connection,
+    ai: genai.Client,
+    delay_seconds: float = DEFAULT_DELAY_SECONDS,
+) -> int:
+    """Compute missing 768-dim vectors for any companies or sentiments with NULL embeddings."""
+    updated = 0
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, keywords FROM companies_and_products WHERE keywords_embedding IS NULL"
+        )
+        for comp_id, keywords in cur.fetchall():
+            kw_text = ", ".join(keywords or [])
+            if not kw_text:
+                continue
+            vec_literal = format_pgvector(
+                compute_embedding(ai, kw_text, delay_seconds=delay_seconds)
+            )
+            cur.execute(
+                """
+                UPDATE companies_and_products
+                SET keywords_embedding = %s::vector,
+                    description_embedding = %s::vector
+                WHERE id = %s
+                """,
+                (vec_literal, vec_literal, comp_id),
+            )
+            updated += 1
+
+        cur.execute(
+            """
+            SELECT id, pain_category, pain_point_summary, raw_quote
+            FROM user_sentiment_signals
+            WHERE sentiment_embedding IS NULL
+            """
+        )
+        for sent_id, cat, summary, quote in cur.fetchall():
+            vec_literal = format_pgvector(
+                compute_embedding(
+                    ai,
+                    f"{cat}: {summary}. \"{quote}\"",
+                    delay_seconds=delay_seconds,
+                )
+            )
+            cur.execute(
+                "UPDATE user_sentiment_signals SET sentiment_embedding = %s::vector WHERE id = %s",
+                (vec_literal, sent_id),
+            )
+            updated += 1
+
+        conn.commit()
+    return updated
 
 
 def main() -> None:
@@ -713,10 +845,28 @@ def main() -> None:
         help="Optional custom niche search query (otherwise rotates built-in niche queries).",
     )
     parser.add_argument(
+        "--queries-file",
+        type=str,
+        default="",
+        help="Optional path to a UTF-8 .txt file containing one search query per line.",
+    )
+    parser.add_argument(
+        "--per-query",
+        type=int,
+        default=6,
+        help="Maximum candidate items to fetch per query (default: 6).",
+    )
+    parser.add_argument(
         "--limit",
         type=int,
-        default=15,
-        help="Maximum candidate items to process per mode.",
+        default=None,
+        help="Maximum total candidate items per mode (defaults to 15, or queries*per-query when --queries-file is set).",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=DEFAULT_DELAY_SECONDS,
+        help=f"Minimum seconds to wait between Gemini API calls to avoid RPM limits (default: {DEFAULT_DELAY_SECONDS}).",
     )
     parser.add_argument(
         "--urls-file",
@@ -729,12 +879,38 @@ def main() -> None:
         action="store_true",
         help="Print structured records without writing to PostgreSQL.",
     )
+    parser.add_argument(
+        "--update-existing",
+        "-u",
+        action="store_true",
+        help="Update existing companies in PostgreSQL if names match, and append any new complaints.",
+    )
+    parser.add_argument(
+        "--backfill-embeddings",
+        action="store_true",
+        help="Compute missing 768-dim embeddings for existing rows in PostgreSQL before/after crawling.",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default=EXTRACTION_MODEL,
+        help="Gemini model name for structuring crawled pages.",
+    )
     args = parser.parse_args()
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise SystemExit("GEMINI_API_KEY is missing in environment / .env")
     ai = genai.Client(api_key=api_key)
+
+    file_queries: list[str] = []
+    if args.queries_file:
+        with open(args.queries_file, "r", encoding="utf-8") as f:
+            file_queries = [
+                line.strip()
+                for line in f
+                if line.strip() and not line.strip().startswith("#")
+            ]
 
     candidates: list[RawCandidate] = []
 
@@ -743,36 +919,48 @@ def main() -> None:
         candidates.extend(crawl_custom_urls(args.urls_file, origin))
 
     if args.mode in ("english", "both"):
-        queries = [args.query] if args.query else DEFAULT_ENGLISH_QUERIES
+        queries = (
+            file_queries
+            if file_queries
+            else ([args.query] if args.query else DEFAULT_ENGLISH_QUERIES)
+        )
+        en_limit = (
+            args.limit
+            if args.limit is not None
+            else (len(queries) * args.per_query if file_queries else 15)
+        )
         en_batch: list[RawCandidate] = []
         for q in queries:
-            if len(en_batch) >= args.limit:
+            if len(en_batch) >= en_limit:
                 break
-            en_batch.extend(
-                crawl_hacker_news_show_hn(
-                    q, per_query=max(4, min(10, args.limit - len(en_batch)))
-                )
-            )
-            if len(en_batch) < args.limit:
-                en_batch.extend(crawl_yc_directory(q, per_query=4))
-            if len(en_batch) < args.limit:
-                en_batch.extend(crawl_github_niche_tools(q, per_query=4))
-        candidates.extend(en_batch[: args.limit])
+            step = max(1, min(args.per_query, en_limit - len(en_batch)))
+            en_batch.extend(crawl_hacker_news_show_hn(q, per_query=step))
+            if len(en_batch) < en_limit:
+                en_batch.extend(crawl_yc_directory(q, per_query=min(4, step)))
+            if len(en_batch) < en_limit:
+                en_batch.extend(crawl_github_niche_tools(q, per_query=min(4, step)))
+        candidates.extend(en_batch[:en_limit])
 
     if args.mode in ("persian", "both"):
-        queries = [args.query] if args.query else DEFAULT_PERSIAN_QUERIES
+        queries = (
+            file_queries
+            if file_queries
+            else ([args.query] if args.query else DEFAULT_PERSIAN_QUERIES)
+        )
+        fa_limit = (
+            args.limit
+            if args.limit is not None
+            else (len(queries) * args.per_query if file_queries else 15)
+        )
         fa_batch: list[RawCandidate] = []
         for q in queries:
-            if len(fa_batch) >= args.limit:
+            if len(fa_batch) >= fa_limit:
                 break
-            fa_batch.extend(
-                crawl_cafebazaar_api(
-                    q, per_query=max(4, min(12, args.limit - len(fa_batch)))
-                )
-            )
-            if len(fa_batch) < args.limit and args.query:
-                fa_batch.extend(crawl_digiato_startups(q, per_query=3))
-        candidates.extend(fa_batch[: args.limit])
+            step = max(1, min(args.per_query, fa_limit - len(fa_batch)))
+            fa_batch.extend(crawl_cafebazaar_api(q, per_query=step))
+            if len(fa_batch) < fa_limit and (args.query or file_queries):
+                fa_batch.extend(crawl_digiato_startups(q, per_query=2))
+        candidates.extend(fa_batch[:fa_limit])
 
     # Deduplicate candidate URLs & titles before calling Gemini
     seen_urls: set[str] = set()
@@ -783,43 +971,90 @@ def main() -> None:
             seen_urls.add(key)
             unique_candidates.append(c)
 
-    print(f"Discovered {len(unique_candidates)} unique candidate pages. Structuring with Gemini...")
+    print(
+        f"Discovered {len(unique_candidates)} unique candidate pages. "
+        f"Structuring with Gemini (delay={args.delay}s/call)..."
+    )
 
     existing_names: set[str] = set()
+    existing_quotes: set[str] = set()
     conn: psycopg.Connection | None = None
     if not args.dry_run:
         conn = get_pg_connection()
         with conn.cursor() as cur:
-            cur.execute("SELECT lower(name) FROM companies_and_products")
-            existing_names = {row[0] for row in cur.fetchall()}
+            if not args.update_existing:
+                cur.execute("SELECT lower(name) FROM companies_and_products")
+                existing_names = {row[0] for row in cur.fetchall()}
+            cur.execute("SELECT raw_quote FROM user_sentiment_signals")
+            existing_quotes = {row[0] for row in cur.fetchall()}
 
+    seen_parsed_names: set[str] = set()
     structured: list[tuple[RawCandidate, dict[str, Any]]] = []
-    for cand in unique_candidates:
-        if cand.title.lower() in existing_names:
-            continue
-        parsed = structure_candidate_with_gemini(ai, cand)
-        if not parsed:
-            continue
-        if parsed["name"].lower() in existing_names:
-            continue
-        existing_names.add(parsed["name"].lower())
-        structured.append((cand, parsed))
-        print(f"  + [{parsed['market_origin']}] {parsed['name']} ({cand.source})")
+    comp_inserted = 0
+    comp_updated = 0
+    sent_count = 0
 
-    if args.dry_run:
-        print(json.dumps([item for _, item in structured], ensure_ascii=False, indent=2))
-        print(f"Dry run complete: {len(structured)} valid products extracted.")
-        return
-
-    assert conn is not None
     try:
-        comp_count, sent_count = save_records_to_postgres(conn, ai, structured)
+        for cand in unique_candidates:
+            if not args.update_existing and cand.title.lower() in existing_names:
+                continue
+            parsed = structure_candidate_with_gemini(
+                ai, cand, model_name=args.model, delay_seconds=args.delay
+            )
+            if not parsed:
+                continue
+            lower_name = parsed["name"].lower()
+            if lower_name in seen_parsed_names:
+                continue
+            if not args.update_existing and lower_name in existing_names:
+                continue
+            seen_parsed_names.add(lower_name)
+
+            if args.dry_run:
+                structured.append((cand, parsed))
+                print(f"  + [{parsed['market_origin']}] {parsed['name']} ({cand.source})")
+            else:
+                assert conn is not None
+                ins, upd, sent = save_records_to_postgres(
+                    conn,
+                    ai,
+                    [(cand, parsed)],
+                    update_existing=args.update_existing,
+                    delay_seconds=args.delay,
+                    existing_quotes=existing_quotes,
+                )
+                comp_inserted += ins
+                comp_updated += upd
+                sent_count += sent
+                action = "updated" if upd else "inserted"
+                print(
+                    f"  + [{parsed['market_origin']}] {parsed['name']} ({cand.source}) -> {action}"
+                )
+
+        if args.dry_run:
+            print(json.dumps([item for _, item in structured], ensure_ascii=False, indent=2))
+            print(
+                f"Dry run complete: {len(structured)} valid products extracted. "
+                "Re-run without --dry-run to insert into PostgreSQL (or add --update-existing to overwrite matches)."
+            )
+            return
+
+        assert conn is not None
+        backfilled = (
+            backfill_missing_embeddings(conn, ai, delay_seconds=args.delay)
+            if args.backfill_embeddings
+            else 0
+        )
         print(
-            f"Done! Inserted {comp_count} new niche companies and {sent_count} user sentiment signals."
+            f"Done! Inserted {comp_inserted} new companies, updated {comp_updated} existing companies, "
+            f"added {sent_count} user sentiment signals"
+            + (f", backfilled {backfilled} embeddings." if args.backfill_embeddings else ".")
         )
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 if __name__ == "__main__":
     main()
+
