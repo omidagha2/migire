@@ -1,0 +1,127 @@
+@import "@heroui/styles";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@layer base {
+  :root {
+    --font-fa: "Vazirmatn", system-ui, -apple-system, sans-serif;
+    --font-en-display: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif;
+    --font-en-body: "Plus Jakarta Sans", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Marker Studio Palette: Cobalt Blue, Sky Cyan, Sunflower Yellow, Coral Red */
+    --accent: oklch(0.53 0.22 258);
+    --accent-foreground: oklch(0.99 0 0);
+    --radius: 0.85rem;
+    --background: #fffef9;
+    --surface: oklch(1 0 0);
+    --border: oklch(0.89 0.018 235);
+  }
+
+  .dark,
+  [data-theme="dark"] {
+    --accent: oklch(0.72 0.16 225);
+    --accent-foreground: oklch(0.14 0.03 245);
+    --background: #0a101f;
+    --surface: oklch(0.17 0.025 248);
+    --surface-secondary: oklch(0.21 0.028 248);
+    --surface-tertiary: oklch(0.25 0.03 248);
+    --border: oklch(0.29 0.032 248);
+    --separator: oklch(0.26 0.028 248);
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--background);
+  }
+
+  html[dir="rtl"] body {
+    font-family: var(--font-fa);
+  }
+
+  html[dir="ltr"] body {
+    font-family: var(--font-en-body);
+  }
+
+  html[dir="ltr"] h1,
+  html[dir="ltr"] h2,
+  html[dir="ltr"] h3,
+  html[dir="ltr"] h4 {
+    font-family: var(--font-en-display);
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
+
+  .dark body {
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: 0.005em;
+  }
+}
+
+/* Fix HeroUI Drawer physical left/right alignment in RTL (Persian) */
+html[dir="rtl"] .drawer__content--left {
+  justify-content: flex-end;
+}
+
+html[dir="rtl"] .drawer__content--right {
+  justify-content: flex-start;
+}
+
+/* Soft floating elevation for cards over the marker sketch canvas */
+.card-creative {
+  box-shadow:
+    0 14px 36px -14px rgba(29, 78, 216, 0.15),
+    0 4px 12px -4px rgba(15, 23, 42, 0.06);
+}
+
+.dark .card-creative {
+  box-shadow:
+    0 22px 52px -18px rgba(0, 0, 0, 0.74),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Crisp halo for the panel-less floating title over bright marker strokes */
+.floating-hero-halo {
+  text-shadow:
+    0 2px 18px rgba(255, 254, 249, 0.98),
+    0 0 8px rgba(255, 254, 249, 0.96);
+}
+
+.dark .floating-hero-halo {
+  text-shadow:
+    0 2px 20px rgba(10, 16, 31, 0.96),
+    0 0 10px rgba(10, 16, 31, 0.92);
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

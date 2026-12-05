@@ -1,0 +1,6 @@
+{
+  "name": "میگیره؟",
+  "description": "AI-powered startup and market validation assistant with keyword-vector RAG, deterministic cost modeling, Pro Extra Analysis, and bilingual Persian RTL / English LTR reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
