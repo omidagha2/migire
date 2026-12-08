@@ -275,6 +275,14 @@ export function ReportView({
                     <p className="mt-1.5 font-mono leading-relaxed text-blue-700 dark:text-sky-300">
                       {intent.seo_keywords.join(' · ')}
                     </p>
+                    {ret.crawlQueriesUsed && ret.crawlQueriesUsed.length > 0 && (
+                      <p className="mt-1.5 text-slate-600 dark:text-slate-400">
+                        <span className="font-semibold">
+                          {language === 'fa' ? 'کوئری‌های خزش زنده:' : 'Live crawl queries:'}
+                        </span>{' '}
+                        {ret.crawlQueriesUsed.join(' · ')}
+                      </p>
+                    )}
                   </div>
 
                   {ret.companies.length > 0 && (
@@ -289,9 +297,20 @@ export function ReportView({
                             className="flex items-center justify-between gap-2 border-b border-slate-200/70 py-1 dark:border-slate-800"
                           >
                             <span className="truncate text-slate-800 dark:text-slate-200">
-                              {comp.name}{' '}
+                              {comp.sourceUrl ? (
+                                <a
+                                  href={comp.sourceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="underline decoration-slate-300 underline-offset-2 hover:text-blue-700 dark:hover:text-sky-300"
+                                >
+                                  {comp.name}
+                                </a>
+                              ) : (
+                                comp.name
+                              )}{' '}
                               <span className="text-slate-500">
-                                ({comp.businessModel})
+                                ({comp.sourcePlatform || comp.businessModel})
                               </span>
                             </span>
                             <span className="font-mono font-semibold text-blue-700 tabular-nums dark:text-sky-400">

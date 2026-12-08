@@ -89,8 +89,8 @@ export const UI_COPY = {
       'بررسی شباهت ایده، گزارش‌های تحلیل پیشرفته و وضعیت اشتراک پرو شما به‌صورت امن روی حساب گوگل شما ذخیره می‌شود.',
     pipelineTitle: 'پیشرفت پایپ‌لاین تحلیل پیشرفته',
     steps: {
-      1: '۱. استخراج کلمات کلیدی ایده، رفتار و نیازمندی فنی',
-      2: '۲. جستجوی برداری پروژه‌های مشابه، شکایات کاربران و روند بازار',
+      1: '۱. استخراج کلمات کلیدی ایده، کوئری‌های جستجو و نیازمندی فنی',
+      2: '۲. خزش لحظه‌ای وب و اپ‌استورها با کلمات کلیدی و پردازش نتایج',
       3: '۳. تحلیل نیازمندی‌ها و تطبیق زیرساخت فنی',
       4: '۴. تحلیل نهایی رقبا، محدودیت‌های فنی و تدوین گزارش',
     },
@@ -202,7 +202,7 @@ export const UI_COPY = {
       'بدون محدودیت در تست ایده‌های اولیه',
     ],
     proFeatures: [
-      'همه امکانات رایگان + صفحه کامل تحلیل پیشرفته',
+      'همه امکانات رایگان + خزش زنده و لحظه‌ای وب و بازار بر اساس کلمات کلیدی ایده',
       'مقایسه کامل رقبا، شکایات واقعی کاربران و علل موفقیت یا شکست',
       'استک فنی پیشنهادی، ابزارهای اجرایی و محدودیت‌های فنی',
       'ماتریس جایگاه‌یابی، تحلیل Pre-Mortem و پاسخ به سوالات سرمایه‌گذاران',
@@ -311,8 +311,8 @@ export const UI_COPY = {
       'Your similarity checks, full Advanced Analysis reports, and Pro subscription status are securely tied to your Google account in PostgreSQL.',
     pipelineTitle: 'Advanced Analysis Pipeline Progress',
     steps: {
-      1: '1. Extracting SEO idea/behavior keywords & tech capabilities',
-      2: '2. Matching similar projects, user complaints & macro trends',
+      1: '1. Extracting SEO keywords, crawl queries & tech capabilities',
+      2: '2. Crawling live web & app sources by keywords and processing results',
       3: '3. Mapping technical architecture & infrastructure benchmarks',
       4: '4. Synthesizing competitor comparison & final validation report',
     },
@@ -424,7 +424,7 @@ export const UI_COPY = {
       'Unlimited quick idea similarity checks',
     ],
     proFeatures: [
-      'Everything in Free + full dedicated Advanced Analysis report page',
+      'Everything in Free + real-time on-demand web & app crawling by idea keywords',
       'Side-by-side competitor pros/cons, user complaints & post-mortems',
       'Recommended tech stack, tooling picks & architectural limits',
       'Positioning matrix, pre-mortem risks & investor objection rebuttals',

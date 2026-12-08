@@ -125,14 +125,15 @@ def clean_html_text(raw_html: str) -> str:
     return re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
 
 
-def fetch_html_context(url: str, timeout: int = 10) -> tuple[str, str]:
-    """Fetch a live webpage and return (meta_title, clean_body_text)."""
+def fetch_html_with_final_url(url: str, timeout: int = 10) -> tuple[str, str, str]:
+    """Fetch a live webpage, follow redirects, and return (final_url, meta_title, clean_body_text)."""
     if not url or not url.startswith("http"):
-        return "", ""
+        return url, "", ""
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
+        final_url = resp.url or url
         if resp.status_code >= 400 or "text/html" not in resp.headers.get("Content-Type", ""):
-            return "", ""
+            return final_url, "", ""
         soup = BeautifulSoup(resp.text, "html.parser")
         for tag in soup(["script", "style", "noscript", "svg"]):
             tag.decompose()
@@ -156,9 +157,15 @@ def fetch_html_context(url: str, timeout: int = 10) -> tuple[str, str]:
             if len(p.get_text(strip=True)) > 20
         )
         combined = f"Title: {title}\nMeta: {meta_desc}\nHeadings: {headings}\nBody: {paragraphs}"
-        return title, re.sub(r"\s+", " ", combined)[:3200]
+        return final_url, title, re.sub(r"\s+", " ", combined)[:3200]
     except Exception:
-        return "", ""
+        return url, "", ""
+
+
+def fetch_html_context(url: str, timeout: int = 10) -> tuple[str, str]:
+    """Fetch a live webpage and return (meta_title, clean_body_text)."""
+    _, title, body = fetch_html_with_final_url(url, timeout=timeout)
+    return title, body
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +529,117 @@ def crawl_custom_urls(urls_file: str, market_origin: str) -> list[RawCandidate]:
     return candidates
 
 
+GOOGLE_SKIP_DOMAINS = (
+    "google.com",
+    "youtube.com",
+    "youtu.be",
+    "wikipedia.org",
+    "instagram.com",
+    "t.me",
+    "telegram.me",
+    "aparat.com",
+    "linkedin.com",
+    "facebook.com",
+    "x.com",
+    "twitter.com",
+)
+
+
+def crawl_google_search_grounding(
+    ai: genai.Client,
+    query: str,
+    market_origin: str,
+    per_query: int = 5,
+    model_name: str = EXTRACTION_MODEL,
+    delay_seconds: float = DEFAULT_DELAY_SECONDS,
+) -> list[RawCandidate]:
+    """Discover real niche product websites via Gemini's Google Search grounding tool."""
+    candidates: list[RawCandidate] = []
+    if market_origin == "iranian":
+        search_prompt = (
+            f"Search Google for real Iranian startups, SaaS web apps, online platforms, "
+            f"or utility apps in Iran related to: '{query}'. "
+            f"List up to {per_query} distinct real product names and their official websites."
+        )
+    else:
+        search_prompt = (
+            f"Search Google for real niche SaaS products, micro-SaaS tools, or startups "
+            f"related to: '{query}'. "
+            f"List up to {per_query} distinct real product names and their official websites."
+        )
+
+    try:
+        resp = call_gemini_with_retry(
+            lambda: ai.models.generate_content(
+                model=model_name,
+                contents=search_prompt,
+                config=types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                ),
+            ),
+            delay_seconds=delay_seconds,
+        )
+    except Exception as exc:
+        tag = "FA" if market_origin == "iranian" else "EN"
+        print(f"[{tag}][Google] Failed for '{query}': {exc}")
+        return candidates
+
+    raw_links: list[tuple[str, str]] = []
+    seen_raw: set[str] = set()
+
+    # 1. Extract verified grounding chunks returned by Google Search
+    cand0 = (resp.candidates or [None])[0]
+    grounding_meta = getattr(cand0, "grounding_metadata", None) if cand0 else None
+    chunks = getattr(grounding_meta, "grounding_chunks", None) or []
+    for ch in chunks:
+        web = getattr(ch, "web", None)
+        uri = getattr(web, "uri", None) or ""
+        title = getattr(web, "title", None) or ""
+        if uri.startswith("http") and uri not in seen_raw:
+            seen_raw.add(uri)
+            raw_links.append((uri, title))
+
+    # 2. Also collect any direct product URLs mentioned in the grounded text
+    for match in re.findall(r"https?://[^\s\)\]\">,'`]+", resp.text or ""):
+        cleaned = match.rstrip(".,;:!?")
+        if cleaned not in seen_raw:
+            seen_raw.add(cleaned)
+            raw_links.append((cleaned, ""))
+
+    fetched_count = 0
+    for raw_url, chunk_title in raw_links:
+        if fetched_count >= per_query:
+            break
+        final_url, page_title, body_text = fetch_html_with_final_url(raw_url)
+        domain = urlparse(final_url).netloc.lower().replace("www.", "")
+        if not domain or any(skip in domain for skip in GOOGLE_SKIP_DOMAINS):
+            continue
+        if "vertexaisearch.cloud.google.com" in domain:
+            continue
+
+        clean_title = (
+            (page_title.split("|")[0].split("-")[0].strip() if page_title else "")
+            or chunk_title.strip()
+            or domain
+        )
+        snippet = body_text or f"Discovered via Google Search for '{query}': {clean_title} ({final_url})"
+        candidates.append(
+            RawCandidate(
+                source="Google Search",
+                market_origin=market_origin,
+                title=clean_title[:120],
+                url=final_url,
+                snippet=snippet[:3500],
+            )
+        )
+        fetched_count += 1
+        time.sleep(0.25)
+
+    tag = "FA" if market_origin == "iranian" else "EN"
+    print(f"[{tag}][Google] Query '{query}' -> {len(candidates)} sites")
+    return candidates
+
+
 # ---------------------------------------------------------------------------
 # GEMINI STRUCTURING + 768-DIM EMBEDDING + POSTGRES UPSERT
 # ---------------------------------------------------------------------------
@@ -869,6 +987,16 @@ def main() -> None:
         help=f"Minimum seconds to wait between Gemini API calls to avoid RPM limits (default: {DEFAULT_DELAY_SECONDS}).",
     )
     parser.add_argument(
+        "--google",
+        action="store_true",
+        help="Also discover niche project websites via Gemini Google Search grounding.",
+    )
+    parser.add_argument(
+        "--google-only",
+        action="store_true",
+        help="Discover strictly via Gemini Google Search grounding (skips Cafebazaar/HN/YC/GitHub).",
+    )
+    parser.add_argument(
         "--urls-file",
         type=str,
         default="",
@@ -897,6 +1025,7 @@ def main() -> None:
         help="Gemini model name for structuring crawled pages.",
     )
     args = parser.parse_args()
+    use_google = args.google or args.google_only
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
@@ -934,11 +1063,23 @@ def main() -> None:
             if len(en_batch) >= en_limit:
                 break
             step = max(1, min(args.per_query, en_limit - len(en_batch)))
-            en_batch.extend(crawl_hacker_news_show_hn(q, per_query=step))
-            if len(en_batch) < en_limit:
-                en_batch.extend(crawl_yc_directory(q, per_query=min(4, step)))
-            if len(en_batch) < en_limit:
-                en_batch.extend(crawl_github_niche_tools(q, per_query=min(4, step)))
+            if not args.google_only:
+                en_batch.extend(crawl_hacker_news_show_hn(q, per_query=step))
+                if len(en_batch) < en_limit:
+                    en_batch.extend(crawl_yc_directory(q, per_query=min(4, step)))
+                if len(en_batch) < en_limit:
+                    en_batch.extend(crawl_github_niche_tools(q, per_query=min(4, step)))
+            if use_google and len(en_batch) < en_limit:
+                en_batch.extend(
+                    crawl_google_search_grounding(
+                        ai,
+                        q,
+                        market_origin="global",
+                        per_query=min(5, step),
+                        model_name=args.model,
+                        delay_seconds=args.delay,
+                    )
+                )
         candidates.extend(en_batch[:en_limit])
 
     if args.mode in ("persian", "both"):
@@ -957,9 +1098,21 @@ def main() -> None:
             if len(fa_batch) >= fa_limit:
                 break
             step = max(1, min(args.per_query, fa_limit - len(fa_batch)))
-            fa_batch.extend(crawl_cafebazaar_api(q, per_query=step))
-            if len(fa_batch) < fa_limit and (args.query or file_queries):
-                fa_batch.extend(crawl_digiato_startups(q, per_query=2))
+            if not args.google_only:
+                fa_batch.extend(crawl_cafebazaar_api(q, per_query=step))
+                if len(fa_batch) < fa_limit and (args.query or file_queries):
+                    fa_batch.extend(crawl_digiato_startups(q, per_query=2))
+            if use_google and len(fa_batch) < fa_limit:
+                fa_batch.extend(
+                    crawl_google_search_grounding(
+                        ai,
+                        q,
+                        market_origin="iranian",
+                        per_query=min(5, step),
+                        model_name=args.model,
+                        delay_seconds=args.delay,
+                    )
+                )
         candidates.extend(fa_batch[:fa_limit])
 
     # Deduplicate candidate URLs & titles before calling Gemini

@@ -27,6 +27,7 @@ import {
   REASONING_MODEL,
   withRetry,
 } from './gemini.ts';
+import { liveCrawlProjectsByKeywords } from './live-crawler.ts';
 import { ALLOWED_CAPABILITY_TAGS } from './seed-data.ts';
 
 export type PipelineProgressCallback = (event: {
@@ -47,7 +48,9 @@ CRITICAL RULES:
 2. "required_tech_capabilities": Select ONLY from this exact canonical vocabulary (choose every capability realistically needed for an MVP): ${ALLOWED_CAPABILITY_TAGS.join(', ')}. Always include "auth-crud".
 3. "business_model": Choose the single best match from ["B2B", "B2C", "B2B2C", "Marketplace", "Hardware/IoT", "Other"].
 4. "semantic_search_queries": Generate exactly 3 distinct English search queries targeting: [0] the core problem space, [1] existing solutions/workflows, [2] user complaints & unmet needs.
-5. "target_market_scope": Determine whether the founder's startup targets the Persian/Iranian market ("persian"), the global/international market ("global"), or explicitly both ("both"). Default to "persian" whenever the brief is written in Persian/Farsi or targets Iranian users/businesses (unless it explicitly specifies targeting global/Western users); use "global" if written in English or targeting international markets without an Iran focus.`;
+5. "persian_search_queries": Generate 2 to 3 VERY SHORT Persian/Farsi search queries (strictly 1 to 2 words each, e.g. "نوبت دهی", "کلینیک", "حسابداری", "فروشگاه ساز", "باربری") suitable for searching Iranian app stores (Cafebazaar) and Iranian startup websites for this exact niche.
+6. "english_search_queries": Generate 2 to 3 VERY SHORT English search queries (strictly 1 to 2 words each, e.g. "clinic scribe", "invoice", "code review", "whatsapp crm") suitable for searching Hacker News Show HN, GitHub, and Google for competing niche products.
+7. "target_market_scope": Determine whether the founder's startup targets the Persian/Iranian market ("persian"), the global/international market ("global"), or explicitly both ("both"). Default to "persian" whenever the brief is written in Persian/Farsi or targets Iranian users/businesses (unless it explicitly specifies targeting global/Western users); use "global" if written in English or targeting international markets without an Iran focus.`;
 
   const response = await withRetry(() =>
     ai.models.generateContent({
@@ -93,6 +96,14 @@ CRITICAL RULES:
               type: Type.ARRAY,
               items: { type: Type.STRING },
             },
+            persian_search_queries: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            english_search_queries: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
           },
           required: [
             'core_problem',
@@ -103,6 +114,8 @@ CRITICAL RULES:
             'seo_keywords',
             'required_tech_capabilities',
             'semantic_search_queries',
+            'persian_search_queries',
+            'english_search_queries',
           ],
         },
       },
@@ -139,6 +152,14 @@ CRITICAL RULES:
     seo_keywords: (parsed.seo_keywords ?? []).slice(0, 15),
     required_tech_capabilities: Array.from(new Set(filteredCapabilities)),
     semantic_search_queries: (parsed.semantic_search_queries ?? []).slice(0, 3),
+    persian_search_queries: (parsed.persian_search_queries ?? [])
+      .map((q) => q.trim())
+      .filter(Boolean)
+      .slice(0, 3),
+    english_search_queries: (parsed.english_search_queries ?? [])
+      .map((q) => q.trim())
+      .filter(Boolean)
+      .slice(0, 3),
   };
 }
 
@@ -284,11 +305,120 @@ export async function retrieveMarketIntelligence(params: {
   const companyLimit = analysisMode === 'extra' ? 8 : 5;
   const sentimentLimit = analysisMode === 'extra' ? 15 : 10;
 
-  const complaintsQueryText =
-    intent.semantic_search_queries[2] ||
-    `${intent.core_problem} user complaints frustrations missing features`;
+  // Shared helper for macro trends + contextual stack sponsors (benchmarks, not pre-crawled projects)
+  const fetchTrendsAndSponsors = async (keywordVector: number[]) => {
+    const trendSimilarityExpr = sql<number>`1 - (${cosineDistance(
+      marketTrends.trendEmbedding,
+      keywordVector
+    )})`;
+
+    const [rawTrends, allSponsors] = await Promise.all([
+      db
+        .select({
+          id: marketTrends.id,
+          nicheName: marketTrends.nicheName,
+          monthlySearchVolume: marketTrends.monthlySearchVolume,
+          yoyGrowthRate: marketTrends.yoyGrowthRate,
+          avgCacUsd: marketTrends.avgCacUsd,
+          targetDemographics: marketTrends.targetDemographics,
+          similarity: trendSimilarityExpr,
+        })
+        .from(marketTrends)
+        .where(isNotNull(marketTrends.trendEmbedding))
+        .orderBy(desc(trendSimilarityExpr))
+        .limit(3),
+      db
+        .select()
+        .from(techStackSponsors)
+        .orderBy(desc(techStackSponsors.priority)),
+    ]);
+
+    const topTrendSim =
+      rawTrends.length > 0 ? Number(rawTrends[0].similarity) : 0;
+    const trendCutoff = Math.max(TREND_SIMILARITY_FLOOR, topTrendSim - 0.06);
+
+    const trends: RetrievedTrend[] = rawTrends
+      .filter((t) => Number(t.similarity) >= trendCutoff)
+      .map((t) => ({
+        ...t,
+        targetDemographics: t.targetDemographics as unknown as Record<
+          string,
+          unknown
+        >,
+        similarity: Math.round(Number(t.similarity) * 1000) / 1000,
+      }));
+
+    const capSet = new Set(intent.required_tech_capabilities);
+    const matchedSponsors: MatchedSponsor[] = allSponsors
+      .map((sp) => {
+        const matchedCapabilities = sp.capabilityTags.filter((tag) =>
+          capSet.has(tag)
+        );
+        return {
+          sponsor: sp,
+          matchedCapabilities,
+          score: matchedCapabilities.length * 100 + sp.priority,
+        };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map(({ sponsor, matchedCapabilities }) => ({
+        id: sponsor.id,
+        sponsorName: sponsor.sponsorName,
+        headline: sponsor.headline,
+        headlineFa: sponsor.headlineFa,
+        description: sponsor.description,
+        descriptionFa: sponsor.descriptionFa,
+        offerBadge: sponsor.offerBadge,
+        offerBadgeFa: sponsor.offerBadgeFa,
+        destinationUrl: sponsor.destinationUrl,
+        capabilityTags: sponsor.capabilityTags,
+        matchedCapabilities,
+        adNetworkLabel: sponsor.adNetworkLabel,
+      }));
+
+    return { trends, matchedSponsors };
+  };
 
   try {
+    // PRO SUBSCRIPTION (extra mode): On-demand real-time web crawl + lightweight LLM structuring
+    if (analysisMode === 'extra') {
+      const keywordQueryText =
+        intent.seo_keywords.length > 0
+          ? intent.seo_keywords.join(', ')
+          : intent.core_problem;
+      const keywordVector = await embedText(keywordQueryText);
+
+      const [liveResult, { trends, matchedSponsors }] = await Promise.all([
+        liveCrawlProjectsByKeywords({
+          intent,
+          keywordVector,
+          maxCompanies: companyLimit,
+        }),
+        fetchTrendsAndSponsors(keywordVector),
+      ]);
+
+      return {
+        retrieval: {
+          retrievalSource: 'live_crawl',
+          crawlQueriesUsed: liveResult.crawlQueriesUsed,
+          dataSparsity: liveResult.dataSparsity,
+          topSimilarity: liveResult.topSimilarity,
+          persianMatchCount: liveResult.persianMatchCount,
+          globalMatchCount: liveResult.globalMatchCount,
+          companies: liveResult.companies,
+          sentiments: liveResult.sentiments,
+          trends,
+        },
+        matchedSponsors,
+      };
+    }
+
+    // STANDARD MODE: Pre-seeded PostgreSQL vector search
+    const complaintsQueryText =
+      intent.semantic_search_queries[2] ||
+      `${intent.core_problem} user complaints frustrations missing features`;
+
     const [projectMatch, complaintVector] = await Promise.all([
       findSimilarProjectsByKeywords({
         seoKeywords: intent.seo_keywords,
@@ -376,79 +506,11 @@ export async function retrieveMarketIntelligence(params: {
       });
     }
 
-    // 3. Macro market trends matched via keyword vector with strict relevance cutoff
-    const trendSimilarityExpr = sql<number>`1 - (${cosineDistance(
-      marketTrends.trendEmbedding,
-      keywordVector
-    )})`;
-
-    const rawTrends = await db
-      .select({
-        id: marketTrends.id,
-        nicheName: marketTrends.nicheName,
-        monthlySearchVolume: marketTrends.monthlySearchVolume,
-        yoyGrowthRate: marketTrends.yoyGrowthRate,
-        avgCacUsd: marketTrends.avgCacUsd,
-        targetDemographics: marketTrends.targetDemographics,
-        similarity: trendSimilarityExpr,
-      })
-      .from(marketTrends)
-      .where(isNotNull(marketTrends.trendEmbedding))
-      .orderBy(desc(trendSimilarityExpr))
-      .limit(3);
-
-    const topTrendSim =
-      rawTrends.length > 0 ? Number(rawTrends[0].similarity) : 0;
-    const trendCutoff = Math.max(TREND_SIMILARITY_FLOOR, topTrendSim - 0.06);
-
-    const trends: RetrievedTrend[] = rawTrends
-      .filter((t) => Number(t.similarity) >= trendCutoff)
-      .map((t) => ({
-        ...t,
-        targetDemographics: t.targetDemographics as unknown as Record<
-          string,
-          unknown
-        >,
-        similarity: Math.round(Number(t.similarity) * 1000) / 1000,
-      }));
-
-    // 4. Contextual Tech-Stack Sponsors matched against required_tech_capabilities
-    const allSponsors = await db
-      .select()
-      .from(techStackSponsors)
-      .orderBy(desc(techStackSponsors.priority));
-
-    const capSet = new Set(intent.required_tech_capabilities);
-    const rankedSponsors = allSponsors
-      .map((sp) => {
-        const matchedCapabilities = sp.capabilityTags.filter((tag) =>
-          capSet.has(tag)
-        );
-        return {
-          sponsor: sp,
-          matchedCapabilities,
-          score: matchedCapabilities.length * 100 + sp.priority,
-        };
-      })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3)
-      .map(({ sponsor, matchedCapabilities }) => ({
-        id: sponsor.id,
-        sponsorName: sponsor.sponsorName,
-        headline: sponsor.headline,
-        headlineFa: sponsor.headlineFa,
-        description: sponsor.description,
-        descriptionFa: sponsor.descriptionFa,
-        offerBadge: sponsor.offerBadge,
-        offerBadgeFa: sponsor.offerBadgeFa,
-        destinationUrl: sponsor.destinationUrl,
-        capabilityTags: sponsor.capabilityTags,
-        matchedCapabilities,
-        adNetworkLabel: sponsor.adNetworkLabel,
-      }));
+    const { trends, matchedSponsors } = await fetchTrendsAndSponsors(keywordVector);
 
     return {
       retrieval: {
+        retrievalSource: 'database',
         dataSparsity,
         topSimilarity,
         persianMatchCount,
@@ -457,10 +519,10 @@ export async function retrieveMarketIntelligence(params: {
         sentiments: mergedSentiments,
         trends,
       },
-      matchedSponsors: rankedSponsors,
+      matchedSponsors,
     };
   } catch (error) {
-    console.error('Database query failed in retrieveMarketIntelligence:', error);
+    console.error('Market intelligence retrieval failed:', error);
     throw new Error('Failed to retrieve market intelligence records.', {
       cause: error,
     });
@@ -484,12 +546,17 @@ export async function synthesizeValidationReport(params: {
       ? `Write ALL prose, titles, verdicts, insights, stack rationales, and experiments in sharp, natural, institutional Persian (Farsi). Keep proper company names (e.g., Linear, Sentry, YNAB), standard tech acronyms (PostgreSQL, pgvector, HIPAA, SOC 2, ARR, CAC, WebSockets), and USD figures clearly readable. For verbatim_quotes, keep the original retrieved quote accurate (you may include a concise Persian translation in parentheses if helpful, or keep the exact quote grounded to the source).`
       : `Write ALL prose, titles, verdicts, insights, stack rationales, and experiments in crisp, grounded, institutional English.`;
 
+  const sourceLabel =
+    retrieval.retrievalSource === 'live_crawl'
+      ? 'live web crawl'
+      : 'market database';
+
   const sparsityDirective =
     retrieval.dataSparsity === 'none'
-      ? `CRITICAL DATA SPARSITY RULE: The vector search returned ZERO close matches in our market database (top similarity: ${retrieval.topSimilarity}). You MUST explicitly state in data_sparsity_note that market database coverage for this specific niche is sparse/absent, leave competitive_landscape.players empty (or strictly note zero direct database matches), and NEVER hallucinate fake competitors or fake user quotes.`
+      ? `CRITICAL DATA SPARSITY RULE: The ${sourceLabel} returned ZERO close matches for this niche (top similarity: ${retrieval.topSimilarity}). You MUST explicitly state in data_sparsity_note that live/market coverage for this specific niche returned zero direct competitors, leave competitive_landscape.players empty, and NEVER hallucinate fake competitors or fake user quotes.`
       : retrieval.dataSparsity === 'sparse'
-      ? `DATA SPARSITY NOTICE: Only limited or adjacent database matches were found (top similarity: ${retrieval.topSimilarity}). Explicitly mention this in data_sparsity_note, analyze ONLY the retrieved records provided below without inventing extra companies, and note where primary customer discovery is needed.`
-      : `Ground your competitive breakdown, post-mortems, and verbatim quotes strictly in the retrieved database records below. Do NOT invent unretrieved competitors or fabricated quotes.`;
+      ? `DATA SPARSITY NOTICE: Only limited or adjacent matches were found in the ${sourceLabel} (top similarity: ${retrieval.topSimilarity}). Explicitly mention this in data_sparsity_note, analyze ONLY the retrieved records provided below without inventing extra companies, and note where primary customer discovery is needed.`
+      : `Ground your competitive breakdown, post-mortems, and verbatim quotes strictly in the ${sourceLabel} records provided below. Do NOT invent unretrieved competitors or fabricated quotes.`;
 
   const extraDirective =
     analysisMode === 'extra'

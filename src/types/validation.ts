@@ -39,6 +39,8 @@ export interface ExtractedIntent {
   seo_keywords: string[];
   required_tech_capabilities: string[];
   semantic_search_queries: string[];
+  persian_search_queries?: string[];
+  english_search_queries?: string[];
   target_market_scope?: 'persian' | 'global' | 'both';
 }
 
@@ -56,6 +58,8 @@ export interface RetrievedCompany {
   marketOrigin?: 'iranian' | 'global' | string;
   failureReason: string | null;
   similarity: number;
+  sourceUrl?: string | null;
+  sourcePlatform?: string | null;
 }
 
 export interface RetrievedSentiment {
@@ -83,6 +87,8 @@ export interface RetrievedTrend {
 }
 
 export interface RetrievalSummary {
+  retrievalSource?: 'database' | 'live_crawl';
+  crawlQueriesUsed?: string[];
   dataSparsity: 'rich' | 'sparse' | 'none';
   topSimilarity: number;
   persianMatchCount?: number;
