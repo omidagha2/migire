@@ -333,7 +333,10 @@ export function ReportView({
                     <p className="font-bold text-slate-800 dark:text-slate-200">
                       {t.extractedKeywords}
                     </p>
-                    <p className="mt-1.5 font-mono leading-relaxed text-blue-700 dark:text-sky-300">
+                    <p
+                      dir="auto"
+                      className="mt-1.5 leading-relaxed font-medium text-blue-700 dark:text-sky-300"
+                    >
                       {intent.seo_keywords.join(' · ')}
                     </p>
                     {ret.crawlQueriesUsed && ret.crawlQueriesUsed.length > 0 && (

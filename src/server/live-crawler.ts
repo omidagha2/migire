@@ -164,9 +164,52 @@ async function fetchHtmlContext(
 // PERSIAN / IRANIAN LIVE SOURCES
 // ---------------------------------------------------------------------------
 
+const BAZAAR_GAME_CATEGORIES = [
+  'kids',
+  'puzzle',
+  'simulation',
+  'action',
+  'arcade',
+  'casual',
+  'adventure',
+  'racing',
+  'strategy',
+  'role playing',
+  'card',
+  'board',
+  'casino',
+  'trivia',
+  'word',
+  'sports',
+  'بازی',
+  'کودک',
+  'معمایی',
+  'اکشن',
+  'امتیازی',
+  'شبیه',
+  'مسابقه',
+  'استراتژی',
+  'کلمات',
+  'تفننی',
+];
+
+function isBazaarGameApp(app: any): boolean {
+  const name = String(app?.name ?? '').toLowerCase();
+  const cat = String(app?.category ?? '').toLowerCase();
+  if (
+    name.startsWith('بازی ') ||
+    name.includes('بازی ') ||
+    name.includes('simulator') ||
+    name.includes('tycoon')
+  ) {
+    return true;
+  }
+  return BAZAAR_GAME_CATEGORIES.some((token) => cat.includes(token));
+}
+
 async function crawlCafebazaarLive(
   query: string,
-  maxApps = 4
+  maxApps = 5
 ): Promise<RawCrawlCandidate[]> {
   const apiHeaders = { ...HTTP_HEADERS, 'Content-Type': 'application/json' };
   const props = {
@@ -192,21 +235,20 @@ async function crawlCafebazaarLive(
             },
           },
         }),
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(9500),
       }
     );
-    if (!searchResp.ok) return [];
+    if (!searchResp.ok) {
+      console.warn(`[LiveCrawler][Cafebazaar] HTTP ${searchResp.status} for "${query}"`);
+      return [];
+    }
     const searchJson = (await searchResp.json()) as any;
     const rows: any[] =
       searchJson?.singleReply?.searchReply?.resultRows ?? [];
     const apps = rows
       .map((r) => r?.app)
       .filter((a) => a && a.packageName)
-      .filter((a) => {
-        const name = String(a.name ?? '');
-        const cat = String(a.category ?? '');
-        return !name.startsWith('بازی ') && !cat.includes('بازی');
-      })
+      .filter((a) => !isBazaarGameApp(a))
       .slice(0, maxApps);
 
     const detailed = await Promise.all(
@@ -228,7 +270,7 @@ async function crawlCafebazaarLive(
                 properties: props,
                 singleRequest: { appDetailsV2Request: { packageName: pkg } },
               }),
-              signal: AbortSignal.timeout(4500),
+              signal: AbortSignal.timeout(6500),
             }
           ),
           fetch('https://api.cafebazaar.ir/rest-v1/process/ReviewRequest', {
@@ -237,10 +279,10 @@ async function crawlCafebazaarLive(
             body: JSON.stringify({
               properties: props,
               singleRequest: {
-                reviewRequest: { packageName: pkg, start: 0, end: 6 },
+                reviewRequest: { packageName: pkg, start: 0, end: 8 },
               },
             }),
-            signal: AbortSignal.timeout(4500),
+            signal: AbortSignal.timeout(6500),
           }),
         ]);
 
@@ -259,17 +301,19 @@ async function crawlCafebazaarLive(
             revJson?.singleReply?.reviewReply?.reviews ?? [];
           for (const rev of reviews) {
             const cText = String(rev?.comment ?? '').trim();
-            if (cText.length >= 20) {
+            if (cText.length >= 16) {
               comments.push(cText.slice(0, 320));
             }
           }
         }
 
         const installs = `${app.installCountVerbose ?? ''}${app.installCountVerboseLabel ?? ''}`;
+        const bazaarUrl = `https://cafebazaar.ir/app/${pkg}`;
         const snippet = [
-          `App: ${title} (${pkg})`,
+          `Cafebazaar App: ${title} (${pkg})`,
           `Category: ${app.category ?? ''} | Rating: ${app.rate ?? '?'}/5 | Installs: ${installs} | Price: ${app.priceString ?? ''}`,
-          homepage ? `Homepage: ${homepage}` : '',
+          `Cafebazaar URL: ${bazaarUrl}`,
+          homepage ? `Official Homepage: ${homepage}` : '',
           shortDesc ? `Summary: ${shortDesc}` : '',
           fullDesc ? `Description: ${fullDesc.slice(0, 900)}` : '',
         ]
@@ -280,7 +324,7 @@ async function crawlCafebazaarLive(
           source: 'Cafebazaar',
           marketOrigin: 'iranian',
           title,
-          url: homepage || `https://cafebazaar.ir/app/${pkg}`,
+          url: bazaarUrl,
           snippet: snippet.slice(0, 1600),
           comments: comments.slice(0, 5),
         };
@@ -288,7 +332,8 @@ async function crawlCafebazaarLive(
     );
 
     return detailed;
-  } catch {
+  } catch (err) {
+    console.warn(`[LiveCrawler][Cafebazaar] Failed for "${query}":`, err);
     return [];
   }
 }
@@ -652,14 +697,14 @@ Your job is to clean, filter, deduplicate, and structure ONLY REAL competing/adj
 CRITICAL GROUNDING RULES:
 1. Extract ONLY products that actually appear in the provided crawled candidates (or explicitly named inside a Google Search Overview snippet). NEVER invent companies that are not in the crawled evidence.
 2. Reject unrelated items, arcade/kids simulation games (e.g., "بازی ..."), generic tutorials, or spam.
-3. Return up to ${maxCompanies} strongest relevant products, preserving a balanced mix of "iranian" and "global" products whenever both appear in the crawled results.
+3. Return up to ${maxCompanies} strongest relevant products, preserving a balanced mix of "iranian" and "global" products whenever both appear in the crawled results. Whenever relevant non-game Cafebazaar apps appear in "raw_crawled_candidates" (source: "Cafebazaar"), make sure to include at least 2–3 relevant Cafebazaar apps in "companies" with "source_platform": "Cafebazaar" and their "https://cafebazaar.ir/app/..." URL (instead of dropping them in favor of generic web results).
 4. For each product, provide:
-   - "keywords": 6 to 10 distinct lowercase ENGLISH keywords describing what the product does and user intent.
+   - "keywords": 6 to 10 distinct bilingual keywords (both lowercase English keywords AND concise Persian/Farsi keywords when relevant, especially for Iranian/Cafebazaar products) describing what the product does and user intent.
    - "relevance_score": honest similarity/relevance float between 0.65 and 0.96 relative to the founder's core problem and keywords.
    - "market_origin": "iranian" for Iranian/Persian products, "global" for international/foreign products.
    - "business_model": one of ["B2B", "B2C", "B2B2C", "Marketplace", "Hardware/IoT", "Other"].
    - "status": one of ["Active", "Acquired", "Shutdown"].
-5. For "sentiments": extract up to 12 real user complaints, frustrations, or feature gaps STRICTLY grounded in the crawled "comments" or "snippet" fields above. If no real user complaints exist in the crawled text, return an empty array — NEVER fabricate quotes.`;
+5. For "sentiments": extract up to 12 real user complaints, frustrations, or feature gaps STRICTLY grounded in the crawled "comments" or "snippet" fields above (including Cafebazaar user reviews). If no real user complaints exist in the crawled text, return an empty array — NEVER fabricate quotes.`;
 
   const payload = JSON.stringify({
     founder_idea: {
@@ -809,7 +854,7 @@ export async function liveCrawlProjectsByKeywords(params: {
   const persianQueries = (intent.persian_search_queries ?? [])
     .map((q) => q.trim())
     .filter(Boolean)
-    .slice(0, scope === 'global' ? 1 : 2);
+    .slice(0, 3);
 
   const englishQueries = (intent.english_search_queries ?? [])
     .map((q) => q.trim())
@@ -818,9 +863,13 @@ export async function liveCrawlProjectsByKeywords(params: {
 
   // Fallback to concise SEO keywords if dedicated search queries weren't populated
   if (englishQueries.length === 0 && intent.seo_keywords.length > 0) {
-    englishQueries.push(intent.seo_keywords[0]);
-    if (intent.seo_keywords.length > 1 && scope !== 'persian') {
-      englishQueries.push(intent.seo_keywords[1]);
+    const firstEnglish = intent.seo_keywords.find((k) => !/[\u0600-\u06FF]/.test(k));
+    if (firstEnglish) englishQueries.push(firstEnglish);
+  }
+  if (persianQueries.length === 0 && intent.seo_keywords.length > 0) {
+    const persianKws = intent.seo_keywords.filter((k) => /[\u0600-\u06FF]/.test(k));
+    for (const pk of persianKws.slice(0, 2)) {
+      persianQueries.push(pk);
     }
   }
 
@@ -831,8 +880,8 @@ export async function liveCrawlProjectsByKeywords(params: {
   // Launch multi-source live crawls in parallel with independent fault tolerance
   const crawlTasks: Array<Promise<RawCrawlCandidate[]>> = [];
 
-  for (const pq of persianQueries) {
-    crawlTasks.push(crawlCafebazaarLive(pq, scope === 'persian' ? 4 : 3));
+  for (const pq of persianQueries.slice(0, 2)) {
+    crawlTasks.push(crawlCafebazaarLive(pq, scope === 'persian' ? 5 : 4));
     crawlTasks.push(
       crawlGoogleGroundingLive({
         query: pq,
@@ -840,6 +889,10 @@ export async function liveCrawlProjectsByKeywords(params: {
         maxSites: scope === 'persian' ? 4 : 2,
       })
     );
+  }
+  // Also run a 3rd Persian query on Cafebazaar specifically to maximize real Iranian app coverage
+  if (persianQueries.length >= 3) {
+    crawlTasks.push(crawlCafebazaarLive(persianQueries[2], 4));
   }
   if (persianQueries.length > 0 && scope !== 'global') {
     crawlTasks.push(crawlDigiatoLive(persianQueries[0], 2));
@@ -867,31 +920,40 @@ export async function liveCrawlProjectsByKeywords(params: {
     }
   }
 
-  // Deduplicate candidates by normalized URL and balance Persian + Global slots
+  // Deduplicate candidates while reserving dedicated slots for Cafebazaar so Google/Digiato never drown out Bazaar apps
   const seenKeys = new Set<string>();
-  const iranianPool: RawCrawlCandidate[] = [];
+  const cafebazaarPool: RawCrawlCandidate[] = [];
+  const iranianWebPool: RawCrawlCandidate[] = [];
   const globalPool: RawCrawlCandidate[] = [];
 
   for (const cand of allRaw) {
     const urlKey = cand.url.replace(/\/+$/, '').toLowerCase();
     const titleKey = cand.title.trim().toLowerCase();
-    if (seenKeys.has(urlKey) || (titleKey && seenKeys.has(`t:${titleKey}`))) {
+    const sourceKey = cand.source === 'Cafebazaar' ? 'bazaar' : 'web';
+    if (
+      seenKeys.has(urlKey) ||
+      (titleKey && seenKeys.has(`${sourceKey}:t:${titleKey}`))
+    ) {
       continue;
     }
     seenKeys.add(urlKey);
-    if (titleKey) seenKeys.add(`t:${titleKey}`);
+    if (titleKey) seenKeys.add(`${sourceKey}:t:${titleKey}`);
 
-    if (cand.marketOrigin === 'iranian') {
-      iranianPool.push(cand);
+    if (cand.source === 'Cafebazaar') {
+      cafebazaarPool.push(cand);
+    } else if (cand.marketOrigin === 'iranian') {
+      iranianWebPool.push(cand);
     } else {
       globalPool.push(cand);
     }
   }
 
-  const maxIranian = scope === 'persian' ? 10 : scope === 'both' ? 8 : 4;
-  const maxGlobal = scope === 'global' ? 10 : scope === 'both' ? 8 : 6;
+  const maxBazaar = scope === 'global' ? 4 : 6;
+  const maxIranianWeb = scope === 'persian' ? 5 : scope === 'both' ? 4 : 2;
+  const maxGlobal = scope === 'global' ? 9 : scope === 'both' ? 7 : 5;
   const balancedCandidates = [
-    ...iranianPool.slice(0, maxIranian),
+    ...cafebazaarPool.slice(0, maxBazaar),
+    ...iranianWebPool.slice(0, maxIranianWeb),
     ...globalPool.slice(0, maxGlobal),
   ];
 

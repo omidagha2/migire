@@ -39,83 +39,86 @@ export async function extractStructuredIntent(
   rawBrief: string
 ): Promise<ExtractedIntent> {
   const systemInstruction = `You are Step 1 of a startup validation RAG pipeline.
-Analyze the founder's startup brief (which may be written in Persian/Farsi or English) and extract a strict JSON object in English.
+Analyze the founder's startup brief (which may be written in Persian/Farsi or English) and extract a strict JSON object.
 CRITICAL RULES:
-1. "seo_keywords": Generate 10 to 14 distinct, lowercase English SEO-style keywords and short keyphrases describing the core IDEA, user BEHAVIOR, product WORKFLOW, and user INTENT (like search engine optimization tags). Focus purely on what the product does and how users behave with it — do NOT restrict by business model jargon.
+1. "seo_keywords": Generate 12 to 16 BILINGUAL SEO-style keywords and short keyphrases describing the core IDEA, user BEHAVIOR, product WORKFLOW, and user INTENT:
+   - Include 6 to 8 distinct lowercase ENGLISH SEO keywords (e.g., "clinic appointment", "medical scribe", "patient waitlist").
+   - Include 6 to 8 distinct concise PERSIAN (Farsi) SEO keywords (e.g., "نوبت دهی پزشکی", "پرونده بالینی", "مدیریت کلینیک", "ویزیت آنلاین").
+   Focus purely on what the product does and how users behave with it — do NOT restrict by business model jargon.
 2. "required_tech_capabilities": Select ONLY from this exact canonical vocabulary (choose every capability realistically needed for an MVP): ${ALLOWED_CAPABILITY_TAGS.join(', ')}. Always include "auth-crud".
 3. "business_model": Choose the single best match from ["B2B", "B2C", "B2B2C", "Marketplace", "Hardware/IoT", "Other"].
 4. "semantic_search_queries": Generate exactly 3 distinct English search queries targeting: [0] the core problem space, [1] existing solutions/workflows, [2] user complaints & unmet needs.
-5. "persian_search_queries": Generate 2 to 3 VERY SHORT Persian/Farsi search queries (strictly 1 to 2 words each, e.g. "نوبت دهی", "کلینیک", "حسابداری", "فروشگاه ساز", "باربری") suitable for searching Iranian app stores (Cafebazaar) and Iranian startup websites for this exact niche.
+5. "persian_search_queries": Generate 2 to 3 VERY SHORT Persian/Farsi search queries (strictly 1 to 2 words each, e.g. "نوبت دهی", "کلینیک", "حسابداری", "فروشگاه ساز", "باربری") suitable for searching Iranian app stores (Cafebazaar) and Iranian startup websites for this exact niche. ALWAYS populate this even if the brief was written in English.
 6. "english_search_queries": Generate 2 to 3 VERY SHORT English search queries (strictly 1 to 2 words each, e.g. "clinic scribe", "invoice", "code review", "whatsapp crm") suitable for searching Hacker News Show HN, GitHub, and Google for competing niche products.
 7. "target_market_scope": Determine whether the founder's startup targets the Persian/Iranian market ("persian"), the global/international market ("global"), or explicitly both ("both"). Default to "persian" whenever the brief is written in Persian/Farsi or targets Iranian users/businesses (unless it explicitly specifies targeting global/Western users); use "global" if written in English or targeting international markets without an Iran focus.`;
 
   const response = await generateContentWithFallback({
     model: FLASH_LITE_MODEL,
     contents: `Startup Brief:\n"""\n${rawBrief.trim()}\n"""`,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            core_problem: { type: Type.STRING },
-            target_audience: { type: Type.STRING },
-            business_model: {
-              type: Type.STRING,
-              enum: [
-                'B2B',
-                'B2C',
-                'B2B2C',
-                'Marketplace',
-                'Hardware/IoT',
-                'Other',
-              ],
-            },
-            target_market_scope: {
-              type: Type.STRING,
-              enum: ['persian', 'global', 'both'],
-            },
-            category_tags: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            seo_keywords: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            required_tech_capabilities: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            semantic_search_queries: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            persian_search_queries: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            english_search_queries: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
+    config: {
+      systemInstruction,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          core_problem: { type: Type.STRING },
+          target_audience: { type: Type.STRING },
+          business_model: {
+            type: Type.STRING,
+            enum: [
+              'B2B',
+              'B2C',
+              'B2B2C',
+              'Marketplace',
+              'Hardware/IoT',
+              'Other',
+            ],
           },
-          required: [
-            'core_problem',
-            'target_audience',
-            'business_model',
-            'target_market_scope',
-            'category_tags',
-            'seo_keywords',
-            'required_tech_capabilities',
-            'semantic_search_queries',
-            'persian_search_queries',
-            'english_search_queries',
-          ],
+          target_market_scope: {
+            type: Type.STRING,
+            enum: ['persian', 'global', 'both'],
+          },
+          category_tags: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          seo_keywords: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          required_tech_capabilities: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          semantic_search_queries: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          persian_search_queries: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          english_search_queries: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
         },
+        required: [
+          'core_problem',
+          'target_audience',
+          'business_model',
+          'target_market_scope',
+          'category_tags',
+          'seo_keywords',
+          'required_tech_capabilities',
+          'semantic_search_queries',
+          'persian_search_queries',
+          'english_search_queries',
+        ],
       },
-    });
+    },
+  });
 
   const rawText = (response.text ?? '{}').trim();
   const parsed = JSON.parse(rawText) as ExtractedIntent;
@@ -138,19 +141,36 @@ CRITICAL RULES:
       ? 'persian'
       : 'global';
 
+  const persianQueries = (parsed.persian_search_queries ?? [])
+    .map((q) => q.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const rawSeoKeywords = (parsed.seo_keywords ?? [])
+    .map((k) => k.trim())
+    .filter(Boolean);
+
+  // Guarantee bilingual coverage: ensure Persian keywords are present alongside English SEO keywords
+  const seenKw = new Set<string>();
+  const bilingualKeywords: string[] = [];
+  for (const kw of [...rawSeoKeywords, ...persianQueries]) {
+    const norm = kw.toLowerCase();
+    if (!seenKw.has(norm)) {
+      seenKw.add(norm);
+      bilingualKeywords.push(kw);
+    }
+  }
+
   return {
     core_problem: parsed.core_problem || 'Unspecified core problem',
     target_audience: parsed.target_audience || 'Unspecified target audience',
     business_model: parsed.business_model || 'Other',
     target_market_scope: marketScope,
     category_tags: (parsed.category_tags ?? []).slice(0, 6),
-    seo_keywords: (parsed.seo_keywords ?? []).slice(0, 15),
+    seo_keywords: bilingualKeywords.slice(0, 18),
     required_tech_capabilities: Array.from(new Set(filteredCapabilities)),
     semantic_search_queries: (parsed.semantic_search_queries ?? []).slice(0, 3),
-    persian_search_queries: (parsed.persian_search_queries ?? [])
-      .map((q) => q.trim())
-      .filter(Boolean)
-      .slice(0, 3),
+    persian_search_queries: persianQueries,
     english_search_queries: (parsed.english_search_queries ?? [])
       .map((q) => q.trim())
       .filter(Boolean)

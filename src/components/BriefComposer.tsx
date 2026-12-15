@@ -165,26 +165,23 @@ export function BriefComposer({
                 </label>
 
                 <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-                    <span>{t.briefDetailMeter}</span>
-                    <Meter
-                      aria-label={t.briefDetailMeter}
-                      value={detailDensity}
-                      color={
-                        detailDensity >= 75
-                          ? 'success'
-                          : detailDensity >= 35
-                          ? 'accent'
-                          : 'warning'
-                      }
-                      size="sm"
-                      className="w-24"
-                    >
-                      <Meter.Track>
-                        <Meter.Fill />
-                      </Meter.Track>
-                    </Meter>
-                  </div>
+                  <Meter
+                    aria-label={t.briefDetailMeter}
+                    value={detailDensity}
+                    color={
+                      detailDensity >= 75
+                        ? 'success'
+                        : detailDensity >= 35
+                        ? 'accent'
+                        : 'warning'
+                    }
+                    size="sm"
+                    className="w-24"
+                  >
+                    <Meter.Track>
+                      <Meter.Fill />
+                    </Meter.Track>
+                  </Meter>
                   <span className="font-mono text-xs font-semibold text-blue-700 tabular-nums dark:text-sky-400">
                     {trimmedLen} / 6000
                   </span>

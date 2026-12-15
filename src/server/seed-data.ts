@@ -3100,18 +3100,6 @@ export const SEED_TRENDS: SeedTrend[] = [
     },
   },
   {
-    nicheName: 'Persian Telehealth, Clinic Booking & Digital Health',
-    keywordsSummary:
-      'online doctor booking iran, paziresh24 doctoreto snappdoctor, persian telehealth medical scribe, clinic scheduling',
-    monthlySearchVolume: 310000,
-    yoyGrowthRate: 39.5,
-    avgCacUsd: 28,
-    targetDemographics: {
-      primary_segment: 'Iranian outpatient clinics, private physicians & patients',
-      regions: ['Iran'],
-    },
-  },
-  {
     nicheName: 'Persian EdTech, Language Apps & Tech Upskilling',
     keywordsSummary:
       'persian language learning app, zabano bamooz maktabkhooneh faradars quera, gamified english speaking tutor persian',

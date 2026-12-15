@@ -382,8 +382,19 @@ def crawl_cafebazaar_api(query: str, per_query: int = 10) -> list[RawCandidate]:
             .get("searchReply", {})
             .get("resultRows", [])
         )
-        apps = [r["app"] for r in rows if isinstance(r, dict) and r.get("app")]
-        print(f"[FA][Cafebazaar] Query '{query}' -> {len(apps)} apps")
+        raw_apps = [r["app"] for r in rows if isinstance(r, dict) and r.get("app")]
+        game_cats = (
+            "kids", "puzzle", "simulation", "action", "arcade", "casual",
+            "adventure", "racing", "strategy", "role playing", "card",
+            "board", "casino", "trivia", "word", "sports",
+            "بازی", "کودک", "معمایی", "اکشن", "امتیازی", "شبیه", "مسابقه", "استراتژی", "کلمات", "تفننی",
+        )
+        apps = [
+            a for a in raw_apps
+            if not str(a.get("name") or "").startswith("بازی ")
+            and not any(tok in str(a.get("category") or "").lower() for tok in game_cats)
+        ]
+        print(f"[FA][Cafebazaar] Query '{query}' -> {len(apps)} non-game apps (out of {len(raw_apps)})")
     except Exception as exc:
         print(f"[FA][Cafebazaar] Search failed for '{query}': {exc}")
         return candidates

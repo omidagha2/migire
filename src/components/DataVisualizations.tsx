@@ -679,13 +679,17 @@ export function CompetitorLandscapeChart({
 export function PainCategoryChart({
   language,
   sentiments,
-  trends,
+  trends: rawTrends,
 }: {
   language: Language;
   sentiments: RetrievedSentiment[];
   trends: RetrievedTrend[];
 }) {
   const t = UI_COPY[language];
+  const trends = rawTrends.filter(
+    (tr) =>
+      tr.nicheName !== 'Persian Telehealth, Clinic Booking & Digital Health'
+  );
 
   const grouped = new Map<string, { count: number; engagement: number }>();
   for (const s of sentiments) {

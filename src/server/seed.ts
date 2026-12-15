@@ -143,6 +143,16 @@ export async function runSeed(): Promise<{
     sentimentsInserted++;
   }
 
+  // Remove deprecated niche trend if present in existing database
+  await db
+    .delete(marketTrends)
+    .where(
+      eq(
+        marketTrends.nicheName,
+        'Persian Telehealth, Clinic Booking & Digital Health'
+      )
+    );
+
   // 5. Seed market_trends (idempotent)
   for (const trend of SEED_TRENDS) {
     const inserted = await db
