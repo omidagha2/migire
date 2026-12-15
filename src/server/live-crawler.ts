@@ -8,8 +8,7 @@ import type {
 import {
   embedBatch,
   FLASH_LITE_MODEL,
-  getGeminiClient,
-  withRetry,
+  generateContentWithFallback,
 } from './gemini.ts';
 
 interface RawCrawlCandidate {
@@ -478,7 +477,6 @@ async function crawlGoogleGroundingLive(params: {
   maxSites?: number;
 }): Promise<RawCrawlCandidate[]> {
   const { query, marketOrigin, maxSites = 4 } = params;
-  const ai = getGeminiClient();
 
   const prompt =
     marketOrigin === 'iranian'
@@ -486,15 +484,13 @@ async function crawlGoogleGroundingLive(params: {
       : `Search Google for real competing SaaS products, micro-SaaS tools, or startups related to "${query}". Summarize up to ${maxSites} real competing products with their names, what they do, pricing/business model, and official websites.`;
 
   try {
-    const resp = await withRetry(() =>
-      ai.models.generateContent({
-        model: FLASH_LITE_MODEL,
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      })
-    );
+    const resp = await generateContentWithFallback({
+      model: FLASH_LITE_MODEL,
+      contents: prompt,
+      config: {
+        tools: [{ googleSearch: {} }],
+      },
+    });
 
     const groundedText = (resp.text ?? '').trim();
     const chunks =
@@ -639,7 +635,6 @@ async function processCrawledCandidatesWithLlm(params: {
     return { companies: [], sentiments: [] };
   }
 
-  const ai = getGeminiClient();
   const compactCandidates = candidates.map((c, idx) => ({
     idx,
     source: c.source,
@@ -676,10 +671,9 @@ CRITICAL GROUNDING RULES:
     raw_crawled_candidates: compactCandidates,
   });
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: FLASH_LITE_MODEL,
-      contents: `Process and structure these live-crawled results into clean market intelligence JSON:\n${payload}`,
+  const response = await generateContentWithFallback({
+    model: FLASH_LITE_MODEL,
+    contents: `Process and structure these live-crawled results into clean market intelligence JSON:\n${payload}`,
       config: {
         systemInstruction,
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
@@ -782,8 +776,7 @@ CRITICAL GROUNDING RULES:
           required: ['companies', 'sentiments'],
         },
       },
-    })
-  );
+    });
 
   const raw = (response.text ?? '{}').trim();
   const parsed = JSON.parse(raw) as Partial<ProcessedLiveCrawlPayload>;

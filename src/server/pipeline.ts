@@ -23,9 +23,8 @@ import { calculateDeterministicCosts } from './cost-engine.ts';
 import {
   embedText,
   FLASH_LITE_MODEL,
-  getGeminiClient,
+  generateContentWithFallback,
   REASONING_MODEL,
-  withRetry,
 } from './gemini.ts';
 import { liveCrawlProjectsByKeywords } from './live-crawler.ts';
 import { ALLOWED_CAPABILITY_TAGS } from './seed-data.ts';
@@ -39,8 +38,6 @@ export type PipelineProgressCallback = (event: {
 export async function extractStructuredIntent(
   rawBrief: string
 ): Promise<ExtractedIntent> {
-  const ai = getGeminiClient();
-
   const systemInstruction = `You are Step 1 of a startup validation RAG pipeline.
 Analyze the founder's startup brief (which may be written in Persian/Farsi or English) and extract a strict JSON object in English.
 CRITICAL RULES:
@@ -52,10 +49,9 @@ CRITICAL RULES:
 6. "english_search_queries": Generate 2 to 3 VERY SHORT English search queries (strictly 1 to 2 words each, e.g. "clinic scribe", "invoice", "code review", "whatsapp crm") suitable for searching Hacker News Show HN, GitHub, and Google for competing niche products.
 7. "target_market_scope": Determine whether the founder's startup targets the Persian/Iranian market ("persian"), the global/international market ("global"), or explicitly both ("both"). Default to "persian" whenever the brief is written in Persian/Farsi or targets Iranian users/businesses (unless it explicitly specifies targeting global/Western users); use "global" if written in English or targeting international markets without an Iran focus.`;
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: FLASH_LITE_MODEL,
-      contents: `Startup Brief:\n"""\n${rawBrief.trim()}\n"""`,
+  const response = await generateContentWithFallback({
+    model: FLASH_LITE_MODEL,
+    contents: `Startup Brief:\n"""\n${rawBrief.trim()}\n"""`,
       config: {
         systemInstruction,
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
@@ -119,8 +115,7 @@ CRITICAL RULES:
           ],
         },
       },
-    })
-  );
+    });
 
   const rawText = (response.text ?? '{}').trim();
   const parsed = JSON.parse(rawText) as ExtractedIntent;
@@ -537,7 +532,6 @@ export async function synthesizeValidationReport(params: {
   retrieval: RetrievalSummary;
   costEstimate: CostEstimate;
 }): Promise<FinalReportContent> {
-  const ai = getGeminiClient();
   const { rawBrief, language, analysisMode, intent, retrieval, costEstimate } =
     params;
 
@@ -927,24 +921,22 @@ ${extraDirective}`;
     requiredFields.push('extra_analysis');
   }
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: REASONING_MODEL,
-      contents: `Synthesize the structured validation report using ONLY this verified pipeline payload:\n${promptPayload}`,
-      config: {
-        systemInstruction,
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: baseProperties as Record<string, any>,
-          required: requiredFields,
-        },
+  const response = await generateContentWithFallback({
+    model: REASONING_MODEL,
+    contents: `Synthesize the structured validation report using ONLY this verified pipeline payload:\n${promptPayload}`,
+    config: {
+      systemInstruction,
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.LOW,
       },
-    })
-  );
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: baseProperties as Record<string, any>,
+        required: requiredFields,
+      },
+    },
+  });
 
   const rawText = (response.text ?? '{}').trim();
   const report = JSON.parse(rawText) as FinalReportContent;

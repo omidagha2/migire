@@ -85,17 +85,29 @@ def wait_for_rpm_slot(delay_seconds: float) -> None:
 
 
 def call_gemini_with_retry(fn, delay_seconds: float, max_retries: int = 3):
-    """Execute a Gemini SDK call with RPM pacing and exponential backoff on 429 errors."""
+    """Execute a Gemini SDK call with RPM pacing and exponential backoff on 429/503 overload errors."""
     for attempt in range(max_retries + 1):
         wait_for_rpm_slot(delay_seconds)
         try:
             return fn()
         except Exception as exc:
             msg = str(exc).upper()
-            is_rate_limit = "429" in msg or "RESOURCE_EXHAUSTED" in msg or "QUOTA" in msg
-            if is_rate_limit and attempt < max_retries:
-                backoff = min(65.0, max(15.0, delay_seconds * 4.0) * (attempt + 1))
-                print(f"[Rate Limit] 429 hit, sleeping {backoff:.1f}s before retry...")
+            is_retryable = any(
+                token in msg
+                for token in (
+                    "429",
+                    "RESOURCE_EXHAUSTED",
+                    "QUOTA",
+                    "503",
+                    "UNAVAILABLE",
+                    "HIGH DEMAND",
+                    "HIGH USAGE",
+                    "OVERLOADED",
+                )
+            )
+            if is_retryable and attempt < max_retries:
+                backoff = min(65.0, max(12.0, delay_seconds * 4.0) * (attempt + 1))
+                print(f"[Retry] Transient capacity/rate-limit error, sleeping {backoff:.1f}s...")
                 time.sleep(backoff)
                 continue
             raise

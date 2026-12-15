@@ -19,6 +19,10 @@ import {
   findSimilarProjectsByKeywords,
   runValidationPipeline,
 } from './src/server/pipeline.ts';
+import {
+  formatGeminiUserError,
+  isTransientOverloadError,
+} from './src/server/gemini.ts';
 import type {
   AnalysisMode,
   ExplorerTableName,
@@ -271,8 +275,9 @@ async function startServer() {
         });
       } catch (error: any) {
         console.error('Similarity check error:', error);
-        res.status(500).json({
-          error: error?.message || 'Similarity check failed. Please try again.',
+        const lang = language === 'en' ? 'en' : 'fa';
+        res.status(isTransientOverloadError(error) ? 503 : 500).json({
+          error: formatGeminiUserError(error, lang),
         });
       }
     }
@@ -373,7 +378,7 @@ async function startServer() {
       res.end();
     } catch (error: any) {
       console.error('Validation pipeline error:', error);
-      const rawMsg = error?.message || 'Validation failed. Please try again.';
+      const rawMsg = formatGeminiUserError(error, resolvedLanguage);
       sendEvent('pipeline_error', { error: rawMsg });
       res.end();
     } finally {
