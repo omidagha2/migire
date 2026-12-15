@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   Accordion,
   Alert,
@@ -94,6 +94,60 @@ function formatUsd(amount: number): string {
   })}`;
 }
 
+interface LockedBlurOverlayProps {
+  language: Language;
+  lockedCount?: number;
+  onUnlock: () => void;
+  children: ReactNode;
+}
+
+function LockedBlurOverlay({
+  language,
+  lockedCount,
+  onUnlock,
+  children,
+}: LockedBlurOverlayProps) {
+  const t = UI_COPY[language];
+  return (
+    <div className="relative mt-5 overflow-hidden rounded-2xl border border-sky-200/80 bg-white/75 dark:border-sky-500/25 dark:bg-slate-900/75">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none opacity-65 blur-[6px]"
+      >
+        {children}
+      </div>
+
+      <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-white/35 via-white/80 to-white/95 p-5 dark:from-slate-950/35 dark:via-slate-950/80 dark:to-slate-950/95">
+        <div className="no-print flex max-w-md flex-col items-center rounded-2xl border border-sky-300/85 bg-white/95 px-6 py-5 text-center shadow-sm backdrop-blur-md dark:border-sky-500/35 dark:bg-slate-900/95">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600/12 text-blue-700 dark:bg-sky-500/20 dark:text-sky-300">
+            <Lock className="h-5 w-5" />
+          </span>
+          <h4 className="mt-3 text-sm font-extrabold text-slate-950 dark:text-slate-50">
+            {t.unlockSectionTitle}
+          </h4>
+          {typeof lockedCount === 'number' && lockedCount > 0 && (
+            <p className="mt-1 font-mono text-xs font-semibold text-blue-700 tabular-nums dark:text-sky-400">
+              +{lockedCount} {t.lockedMoreItems}
+            </p>
+          )}
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {t.unlockSectionDesc}
+          </p>
+          <Button
+            size="md"
+            variant="primary"
+            onPress={onUnlock}
+            className="mt-4 bg-blue-600 px-6 font-semibold text-white hover:bg-blue-700"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{t.unlockWithProBtn}</span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ReportView({
   report,
   language,
@@ -112,6 +166,8 @@ export function ReportView({
   const c = report.costEstimate;
   const ret = report.retrievalSummary;
   const intent = report.extractedIntent;
+  const isLocked = Boolean(report.isPreviewLocked) || subscriptionTier !== 'pro';
+  const counts = report.lockedCounts;
 
   const formattedDate = new Intl.DateTimeFormat(
     language === 'fa' ? 'fa-IR' : 'en-US',
@@ -144,11 +200,11 @@ export function ReportView({
   const BackIcon = language === 'fa' ? ArrowRight : ArrowLeft;
 
   const navSections = [
-    { id: 'sec-1', label: t.navVerdict },
-    { id: 'sec-2', label: t.navLandscape },
-    { id: 'sec-3', label: t.navDemand },
-    { id: 'sec-4', label: t.navTechCost },
-    { id: 'sec-6', label: t.navExtra },
+    { id: 'sec-1', label: t.navVerdict, locked: false },
+    { id: 'sec-2', label: t.navLandscape, locked: false },
+    { id: 'sec-3', label: t.navDemand, locked: isLocked },
+    { id: 'sec-4', label: t.navTechCost, locked: isLocked },
+    { id: 'sec-6', label: t.navExtra, locked: isLocked },
   ];
 
   return (
@@ -178,7 +234,12 @@ export function ReportView({
                   id={sec.id}
                   className="text-[11px] whitespace-nowrap"
                 >
-                  {sec.label}
+                  <span className="inline-flex items-center gap-1">
+                    {sec.label}
+                    {sec.locked && (
+                      <Lock className="h-2.5 w-2.5 opacity-70" />
+                    )}
+                  </span>
                   <Tabs.Indicator />
                 </Tabs.Tab>
               ))}
@@ -322,31 +383,33 @@ export function ReportView({
                     </div>
                   )}
 
-                  <div>
-                    <p className="font-bold text-slate-800 dark:text-slate-200">
-                      {t.matchedBenchmarks}
-                    </p>
-                    <div className="mt-2 space-y-1">
-                      {c.matchedComponents.map((comp) => (
-                        <div
-                          key={comp.capabilityTag}
-                          className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 py-1 dark:border-slate-800"
-                        >
-                          <span className="text-slate-700 dark:text-slate-300">
-                            {comp.componentName}{' '}
-                            <span className="font-mono text-slate-400">
-                              ({comp.capabilityTag})
+                  {!isLocked && (
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-200">
+                        {t.matchedBenchmarks}
+                      </p>
+                      <div className="mt-2 space-y-1">
+                        {c.matchedComponents.map((comp) => (
+                          <div
+                            key={comp.capabilityTag}
+                            className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 py-1 dark:border-slate-800"
+                          >
+                            <span className="text-slate-700 dark:text-slate-300">
+                              {comp.componentName}{' '}
+                              <span className="font-mono text-slate-400">
+                                ({comp.capabilityTag})
+                              </span>
                             </span>
-                          </span>
-                          <span className="font-mono text-slate-600 tabular-nums dark:text-slate-400">
-                            {comp.baseSetupHours}h ·{' '}
-                            {formatUsd(comp.baseMonthlyCostUsd)}/mo · +
-                            {formatUsd(comp.costPer1kUsersUsd)}/1k
-                          </span>
-                        </div>
-                      ))}
+                            <span className="font-mono text-slate-600 tabular-nums dark:text-slate-400">
+                              {comp.baseSetupHours}h ·{' '}
+                              {formatUsd(comp.baseMonthlyCostUsd)}/mo · +
+                              {formatUsd(comp.costPer1kUsersUsd)}/1k
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -580,9 +643,17 @@ export function ReportView({
           transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
           className="scroll-mt-20"
         >
-          <h2 className="text-lg font-extrabold tracking-tight text-slate-950 sm:text-xl dark:text-slate-50">
-            {t.section3}
-          </h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-extrabold tracking-tight text-slate-950 sm:text-xl dark:text-slate-50">
+              {t.section3}
+            </h2>
+            {isLocked && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-sky-400">
+                <Lock className="h-3.5 w-3.5" />
+                <span>{t.previewOnlyTag}</span>
+              </span>
+            )}
+          </div>
 
           <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
             <Card className="card-creative border border-rose-200/80 bg-white p-5 dark:border-rose-500/25 dark:bg-slate-900">
@@ -592,9 +663,20 @@ export function ReportView({
               <p className="mt-2 text-sm leading-relaxed text-slate-900 dark:text-slate-100">
                 {r.target_persona_and_demand.buyer_persona}
               </p>
-              <p className="mt-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-                {r.target_persona_and_demand.demand_evidence_summary}
-              </p>
+              {!isLocked && r.target_persona_and_demand.demand_evidence_summary && (
+                <p className="mt-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                  {r.target_persona_and_demand.demand_evidence_summary}
+                </p>
+              )}
+              {isLocked && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none mt-3 space-y-2 select-none opacity-60 blur-[5px]"
+                >
+                  <div className="h-3 w-11/12 rounded bg-slate-300 dark:bg-slate-700" />
+                  <div className="h-3 w-4/5 rounded bg-slate-300 dark:bg-slate-700" />
+                </div>
+              )}
             </Card>
 
             <Card className="card-creative border border-sky-300/80 bg-white p-5 dark:border-sky-500/25 dark:bg-slate-900">
@@ -602,64 +684,145 @@ export function ReportView({
                 {t.purchaseTriggers}
               </h3>
               <ul className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                {r.target_persona_and_demand.purchase_triggers.map(
-                  (trigger, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <span className="mt-0.5 font-mono text-xs font-bold text-blue-600 tabular-nums dark:text-sky-400">
-                        0{idx + 1}.
+                {(isLocked
+                  ? r.target_persona_and_demand.purchase_triggers.slice(0, 1)
+                  : r.target_persona_and_demand.purchase_triggers
+                ).map((trigger, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5">
+                    <span className="mt-0.5 font-mono text-xs font-bold text-blue-600 tabular-nums dark:text-sky-400">
+                      0{idx + 1}.
+                    </span>
+                    <span>{trigger}</span>
+                  </li>
+                ))}
+                {isLocked &&
+                  Array.from({
+                    length: Math.max(2, counts?.triggers ?? 2),
+                  }).map((_, idx) => (
+                    <li
+                      key={`locked-trigger-${idx}`}
+                      aria-hidden="true"
+                      className="pointer-events-none flex items-center gap-2.5 select-none opacity-60 blur-[5px]"
+                    >
+                      <span className="font-mono text-xs font-bold text-blue-600 dark:text-sky-400">
+                        0{idx + 2}.
                       </span>
-                      <span>{trigger}</span>
+                      <span className="h-3.5 w-4/5 rounded bg-slate-300 dark:bg-slate-700" />
                     </li>
-                  )
-                )}
+                  ))}
               </ul>
             </Card>
           </div>
 
-          <PainCategoryChart
-            language={language}
-            sentiments={ret.sentiments}
-            trends={ret.trends}
-          />
+          {!isLocked ? (
+            <>
+              <PainCategoryChart
+                language={language}
+                sentiments={ret.sentiments}
+                trends={ret.trends}
+              />
 
-          <div className="mt-7">
-            <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400">
-              {t.verbatimQuotes}
-            </h3>
-            {r.target_persona_and_demand.verbatim_quotes.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                {t.noQuotesFound}
-              </p>
-            ) : (
-              <Card className="card-creative mt-3 divide-y divide-slate-200 border border-slate-200 bg-white p-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
-                {r.target_persona_and_demand.verbatim_quotes.map((q, idx) => (
-                  <blockquote key={idx} className="p-5">
+              <div className="mt-7">
+                <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                  {t.verbatimQuotes}
+                </h3>
+                {r.target_persona_and_demand.verbatim_quotes.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                    {t.noQuotesFound}
+                  </p>
+                ) : (
+                  <Card className="card-creative mt-3 divide-y divide-slate-200 border border-slate-200 bg-white p-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+                    {r.target_persona_and_demand.verbatim_quotes.map(
+                      (q, idx) => (
+                        <blockquote key={idx} className="p-5">
+                          <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+                            “{q.quote}”
+                          </p>
+                          <footer className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                            <span className="font-bold text-blue-700 dark:text-sky-400">
+                              {q.source_platform}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{q.pain_category}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              {q.engagement_score}{' '}
+                              {language === 'fa' ? 'تعامل' : 'upvotes'}
+                            </span>
+                            {q.company_or_context && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{q.company_or_context}</span>
+                              </>
+                            )}
+                          </footer>
+                        </blockquote>
+                      )
+                    )}
+                  </Card>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {r.target_persona_and_demand.verbatim_quotes[0] && (
+                <div className="mt-6">
+                  <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                    {t.verbatimQuotes}
+                  </h3>
+                  <Card className="card-creative mt-3 border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
                     <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                      “{q.quote}”
+                      “{r.target_persona_and_demand.verbatim_quotes[0].quote}”
                     </p>
                     <footer className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                       <span className="font-bold text-blue-700 dark:text-sky-400">
-                        {q.source_platform}
+                        {
+                          r.target_persona_and_demand.verbatim_quotes[0]
+                            .source_platform
+                        }
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{q.pain_category}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">
-                        {q.engagement_score}{' '}
-                        {language === 'fa' ? 'تعامل' : 'upvotes'}
+                      <span>
+                        {
+                          r.target_persona_and_demand.verbatim_quotes[0]
+                            .pain_category
+                        }
                       </span>
-                      {q.company_or_context && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{q.company_or_context}</span>
-                        </>
-                      )}
                     </footer>
-                  </blockquote>
-                ))}
-              </Card>
-            )}
-          </div>
+                  </Card>
+                </div>
+              )}
+
+              <LockedBlurOverlay
+                language={language}
+                lockedCount={(counts?.triggers ?? 0) + (counts?.quotes ?? 0)}
+                onUnlock={onOpenSubscription}
+              >
+                <div className="space-y-4 p-6">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {[78, 62, 49].map((w, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                      >
+                        <div className="h-3 w-24 rounded bg-slate-300 dark:bg-slate-600" />
+                        <div
+                          className="mt-3 h-2.5 rounded bg-blue-400/70 dark:bg-sky-500/50"
+                          style={{ width: `${w}%` }}
+                        />
+                        <div className="mt-2 h-2.5 w-3/4 rounded bg-slate-200 dark:bg-slate-700" />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-800/60">
+                    <div className="h-3.5 w-11/12 rounded bg-slate-300 dark:bg-slate-600" />
+                    <div className="h-3.5 w-9/12 rounded bg-slate-300 dark:bg-slate-600" />
+                    <div className="h-3 w-40 rounded bg-blue-300/70 dark:bg-sky-500/40" />
+                  </div>
+                </div>
+              </LockedBlurOverlay>
+            </>
+          )}
         </motion.section>
 
         <Separator />
@@ -673,9 +836,17 @@ export function ReportView({
           transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
           className="scroll-mt-20"
         >
-          <h2 className="text-lg font-extrabold tracking-tight text-slate-950 sm:text-xl dark:text-slate-50">
-            {t.section4}
-          </h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-extrabold tracking-tight text-slate-950 sm:text-xl dark:text-slate-50">
+              {t.section4}
+            </h2>
+            {isLocked && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-sky-400">
+                <Lock className="h-3.5 w-3.5" />
+                <span>{t.previewOnlyTag}</span>
+              </span>
+            )}
+          </div>
 
           <p className="mt-4 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
             {r.technical_blueprint.architecture_summary}
@@ -698,7 +869,10 @@ export function ReportView({
                     <Table.Column id="rationale">{t.colRationale}</Table.Column>
                   </Table.Header>
                   <Table.Body>
-                    {r.technical_blueprint.recommended_stack.map((item, idx) => (
+                    {(isLocked
+                      ? r.technical_blueprint.recommended_stack.slice(0, 1)
+                      : r.technical_blueprint.recommended_stack
+                    ).map((item, idx) => (
                       <Table.Row key={idx} id={`stack-${idx}`}>
                         <Table.Cell className="align-top font-bold whitespace-nowrap text-slate-950 dark:text-slate-50">
                           {item.layer}
@@ -717,37 +891,78 @@ export function ReportView({
             </Table>
           </div>
 
-          {/* Disguised Native Stack Tooling Recommendations */}
-          <TechnicalAdsPanel
-            language={language}
-            sponsors={report.matchedSponsors ?? []}
-            onTrackClick={onTrackSponsorClick}
-          />
+          {!isLocked ? (
+            <>
+              {/* Disguised Native Stack Tooling Recommendations */}
+              <TechnicalAdsPanel
+                language={language}
+                sponsors={report.matchedSponsors ?? []}
+                onTrackClick={onTrackSponsorClick}
+              />
 
-          {r.technical_blueprint.technical_limits_and_risks.length > 0 && (
-            <div className="mt-8">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                {t.techLimits}
-              </h3>
-              <ul className="mt-3 space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                {r.technical_blueprint.technical_limits_and_risks.map(
-                  (limit, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <span className="mt-0.5 font-mono text-xs font-bold text-rose-600 tabular-nums dark:text-rose-400">
-                        0{idx + 1}.
-                      </span>
-                      <span>{limit}</span>
-                    </li>
-                  )
-                )}
-              </ul>
-            </div>
+              {r.technical_blueprint.technical_limits_and_risks.length > 0 && (
+                <div className="mt-8">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {t.techLimits}
+                  </h3>
+                  <ul className="mt-3 space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+                    {r.technical_blueprint.technical_limits_and_risks.map(
+                      (limit, idx) => (
+                        <li key={idx} className="flex items-start gap-2.5">
+                          <span className="mt-0.5 font-mono text-xs font-bold text-rose-600 tabular-nums dark:text-rose-400">
+                            0{idx + 1}.
+                          </span>
+                          <span>{limit}</span>
+                        </li>
+                      )
+                    )}
+                  </ul>
+                </div>
+              )}
+            </>
+          ) : (
+            <LockedBlurOverlay
+              language={language}
+              lockedCount={
+                (counts?.stackRows ?? 0) +
+                (counts?.techLimits ?? 0) +
+                (counts?.sponsors ?? 0)
+              }
+              onUnlock={onOpenSubscription}
+            >
+              <div className="space-y-4 p-6">
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                  {[0, 1, 2].map((row) => (
+                    <div
+                      key={row}
+                      className="grid grid-cols-12 items-center gap-3 border-b border-slate-200/70 pb-2.5 last:border-b-0 last:pb-0 dark:border-slate-700/70"
+                    >
+                      <div className="col-span-3 h-3 rounded bg-slate-300 dark:bg-slate-600" />
+                      <div className="col-span-3 h-3 rounded bg-blue-300/70 dark:bg-sky-500/40" />
+                      <div className="col-span-6 h-3 rounded bg-slate-200 dark:bg-slate-700" />
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[0, 1].map((card) => (
+                    <div
+                      key={card}
+                      className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60"
+                    >
+                      <div className="h-3.5 w-32 rounded bg-slate-300 dark:bg-slate-600" />
+                      <div className="h-3 w-full rounded bg-slate-200 dark:bg-slate-700" />
+                      <div className="h-3 w-4/5 rounded bg-slate-200 dark:bg-slate-700" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </LockedBlurOverlay>
           )}
         </motion.section>
 
         <Separator />
 
-        {/* SECTION 5: Extra Analysis (Pro Subscribers Only) */}
+        {/* SECTION 5: Extra Analysis (Pro Subscribers Only / Preview + Blurred for Free) */}
         <motion.section
           id="sec-6"
           initial={{ opacity: 0, y: 14 }}
@@ -758,9 +973,17 @@ export function ReportView({
         >
           {report.analysisMode === 'extra' && r.extra_analysis ? (
             <div className="space-y-8">
-              <h2 className="text-lg font-extrabold tracking-tight text-slate-950 sm:text-xl dark:text-slate-50">
-                {t.section6}
-              </h2>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight text-slate-950 sm:text-xl dark:text-slate-50">
+                  {t.section6}
+                </h2>
+                {isLocked && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-sky-400">
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>{t.previewOnlyTag}</span>
+                  </span>
+                )}
+              </div>
 
               {r.extra_analysis.positioning_matrix.length > 0 && (
                 <div>
@@ -783,21 +1006,22 @@ export function ReportView({
                             </Table.Column>
                           </Table.Header>
                           <Table.Body>
-                            {r.extra_analysis.positioning_matrix.map(
-                              (row, idx) => (
-                                <Table.Row key={idx} id={`pos-${idx}`}>
-                                  <Table.Cell className="align-top font-bold whitespace-nowrap text-slate-950 dark:text-slate-50">
-                                    {row.competitor}
-                                  </Table.Cell>
-                                  <Table.Cell className="align-top text-xs leading-relaxed text-slate-800 dark:text-slate-200">
-                                    {row.their_weakness}
-                                  </Table.Cell>
-                                  <Table.Cell className="align-top text-xs font-semibold leading-relaxed text-blue-700 dark:text-sky-300">
-                                    {row.your_winning_wedge}
-                                  </Table.Cell>
-                                </Table.Row>
-                              )
-                            )}
+                            {(isLocked
+                              ? r.extra_analysis.positioning_matrix.slice(0, 1)
+                              : r.extra_analysis.positioning_matrix
+                            ).map((row, idx) => (
+                              <Table.Row key={idx} id={`pos-${idx}`}>
+                                <Table.Cell className="align-top font-bold whitespace-nowrap text-slate-950 dark:text-slate-50">
+                                  {row.competitor}
+                                </Table.Cell>
+                                <Table.Cell className="align-top text-xs leading-relaxed text-slate-800 dark:text-slate-200">
+                                  {row.their_weakness}
+                                </Table.Cell>
+                                <Table.Cell className="align-top text-xs font-semibold leading-relaxed text-blue-700 dark:text-sky-300">
+                                  {row.your_winning_wedge}
+                                </Table.Cell>
+                              </Table.Row>
+                            ))}
                           </Table.Body>
                         </Table.Content>
                       </Table.ScrollContainer>
@@ -806,79 +1030,123 @@ export function ReportView({
                 </div>
               )}
 
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {t.premortemTitle}
-                </h3>
-                <div className="mt-3 space-y-3">
-                  {r.extra_analysis.premortem_risks.map((risk, idx) => {
-                    const sev = getSeverityMeta(risk.severity);
-                    return (
-                      <Card
-                        key={idx}
-                        className="card-creative border border-rose-200/80 bg-white p-5 dark:border-rose-500/25 dark:bg-slate-900"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <h4 className="text-sm font-bold text-slate-950 dark:text-slate-50">
-                            {risk.risk_area}
-                          </h4>
-                          <div className="flex items-center gap-2.5">
-                            <Meter
-                              aria-label={risk.risk_area}
-                              value={sev.pct}
-                              color={sev.color}
-                              size="sm"
-                              className="w-24"
-                            >
-                              <Meter.Track>
-                                <Meter.Fill />
-                              </Meter.Track>
-                            </Meter>
-                            <Chip size="sm" color={sev.color} variant="soft">
-                              <Chip.Label className="font-mono">
-                                {risk.severity}
-                              </Chip.Label>
-                            </Chip>
-                          </div>
-                        </div>
-                        <p className="mt-2.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                          {risk.failure_scenario}
-                        </p>
-                        <p className="mt-2 text-xs font-semibold leading-relaxed text-slate-950 dark:text-slate-100">
-                          {risk.concrete_mitigation}
-                        </p>
-                      </Card>
-                    );
-                  })}
-                </div>
-              </div>
+              {!isLocked ? (
+                <>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t.premortemTitle}
+                    </h3>
+                    <div className="mt-3 space-y-3">
+                      {r.extra_analysis.premortem_risks.map((risk, idx) => {
+                        const sev = getSeverityMeta(risk.severity);
+                        return (
+                          <Card
+                            key={idx}
+                            className="card-creative border border-rose-200/80 bg-white p-5 dark:border-rose-500/25 dark:bg-slate-900"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <h4 className="text-sm font-bold text-slate-950 dark:text-slate-50">
+                                {risk.risk_area}
+                              </h4>
+                              <div className="flex items-center gap-2.5">
+                                <Meter
+                                  aria-label={risk.risk_area}
+                                  value={sev.pct}
+                                  color={sev.color}
+                                  size="sm"
+                                  className="w-24"
+                                >
+                                  <Meter.Track>
+                                    <Meter.Fill />
+                                  </Meter.Track>
+                                </Meter>
+                                <Chip
+                                  size="sm"
+                                  color={sev.color}
+                                  variant="soft"
+                                >
+                                  <Chip.Label className="font-mono">
+                                    {risk.severity}
+                                  </Chip.Label>
+                                </Chip>
+                              </div>
+                            </div>
+                            <p className="mt-2.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                              {risk.failure_scenario}
+                            </p>
+                            <p className="mt-2 text-xs font-semibold leading-relaxed text-slate-950 dark:text-slate-100">
+                              {risk.concrete_mitigation}
+                            </p>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {t.objectionsTitle}
-                </h3>
-                <Accordion
-                  allowsMultipleExpanded
-                  variant="surface"
-                  className="card-creative mt-3 rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t.objectionsTitle}
+                    </h3>
+                    <Accordion
+                      allowsMultipleExpanded
+                      variant="surface"
+                      className="card-creative mt-3 rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      {r.extra_analysis.investor_objections.map((obj, idx) => (
+                        <Accordion.Item key={idx} id={`obj-${idx}`}>
+                          <Accordion.Heading>
+                            <Accordion.Trigger className="text-start text-sm font-bold text-slate-950 dark:text-slate-50">
+                              {obj.tough_question}
+                              <Accordion.Indicator />
+                            </Accordion.Trigger>
+                          </Accordion.Heading>
+                          <Accordion.Panel>
+                            <Accordion.Body className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+                              {obj.grounded_rebuttal}
+                            </Accordion.Body>
+                          </Accordion.Panel>
+                        </Accordion.Item>
+                      ))}
+                    </Accordion>
+                  </div>
+                </>
+              ) : (
+                <LockedBlurOverlay
+                  language={language}
+                  lockedCount={
+                    (counts?.positioningRows ?? 0) +
+                    (counts?.premortemRisks ?? 0) +
+                    (counts?.investorObjections ?? 0)
+                  }
+                  onUnlock={onOpenSubscription}
                 >
-                  {r.extra_analysis.investor_objections.map((obj, idx) => (
-                    <Accordion.Item key={idx} id={`obj-${idx}`}>
-                      <Accordion.Heading>
-                        <Accordion.Trigger className="text-start text-sm font-bold text-slate-950 dark:text-slate-50">
-                          {obj.tough_question}
-                          <Accordion.Indicator />
-                        </Accordion.Trigger>
-                      </Accordion.Heading>
-                      <Accordion.Panel>
-                        <Accordion.Body className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                          {obj.grounded_rebuttal}
-                        </Accordion.Body>
-                      </Accordion.Panel>
-                    </Accordion.Item>
-                  ))}
-                </Accordion>
-              </div>
+                  <div className="space-y-4 p-6">
+                    <div className="space-y-3">
+                      {[0, 1].map((idx) => (
+                        <div
+                          key={idx}
+                          className="space-y-2 rounded-xl border border-rose-200/70 bg-slate-50 p-4 dark:border-rose-500/20 dark:bg-slate-800/60"
+                        >
+                          <div className="flex items-center justify-between gap-4">
+                            <div className="h-3.5 w-44 rounded bg-slate-300 dark:bg-slate-600" />
+                            <div className="h-2.5 w-20 rounded bg-rose-300/80 dark:bg-rose-500/40" />
+                          </div>
+                          <div className="h-3 w-11/12 rounded bg-slate-200 dark:bg-slate-700" />
+                          <div className="h-3 w-3/4 rounded bg-slate-300 dark:bg-slate-600" />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/60">
+                      {[0, 1, 2].map((idx) => (
+                        <div
+                          key={idx}
+                          className="h-4 w-5/6 rounded bg-slate-300 dark:bg-slate-600"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </LockedBlurOverlay>
+              )}
             </div>
           ) : (
             <Card className="no-print card-creative flex flex-col justify-between gap-4 border border-sky-300/80 bg-white p-6 sm:flex-row sm:items-center dark:border-sky-500/30 dark:bg-slate-900">

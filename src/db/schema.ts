@@ -38,6 +38,7 @@ export const users = pgTable('users', {
     .default('free'), // 'free' | 'pro'
   subscriptionPlan: varchar('subscription_plan', { length: 16 }), // 'monthly' | 'annual' | null
   subscriptionUpdatedAt: timestamp('subscription_updated_at'),
+  freeReportsUsed: integer('free_reports_used').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

@@ -23,6 +23,8 @@ export interface UserProfile {
   subscriptionTier: SubscriptionTier;
   subscriptionPlan: SubscriptionPlan;
   subscriptionUpdatedAt: string | null;
+  freeReportsUsed: number;
+  freeReportsRemaining: number | null;
 }
 
 export interface ExtractedIntent {
@@ -240,6 +242,17 @@ export interface FinalReportContent {
   };
 }
 
+export interface ReportLockedCounts {
+  triggers: number;
+  quotes: number;
+  stackRows: number;
+  techLimits: number;
+  sponsors: number;
+  positioningRows: number;
+  premortemRisks: number;
+  investorObjections: number;
+}
+
 export interface SavedValidationReport {
   id: string;
   userUid: string;
@@ -253,6 +266,8 @@ export interface SavedValidationReport {
   matchedSponsors: MatchedSponsor[];
   finalReport: FinalReportContent;
   createdAt: string;
+  isPreviewLocked?: boolean;
+  lockedCounts?: ReportLockedCounts;
 }
 
 export interface ReportHistoryItem {

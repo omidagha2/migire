@@ -1,9 +1,7 @@
-import { useEffect, useRef } from 'react';
 import {
   Alert,
   Button,
   Card,
-  Chip,
   Meter,
   ProgressBar,
   Separator,
@@ -16,23 +14,9 @@ import {
   useScroll,
   useTransform,
 } from 'motion/react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Lock,
-  Sparkles,
-} from 'lucide-react';
+import { Check, Lock, Sparkles } from 'lucide-react';
 import { UI_COPY } from '../lib/i18n.ts';
-import type {
-  Language,
-  SimilarityCheckResponse,
-  SubscriptionTier,
-} from '../types/validation.ts';
-import {
-  AnimatedNumber,
-  SimilaritySpectrumRuler,
-} from './DataVisualizations.tsx';
+import type { Language, SubscriptionTier } from '../types/validation.ts';
 
 export type StepState = 'pending' | 'running' | 'done';
 
@@ -41,91 +25,47 @@ interface BriefComposerProps {
   brief: string;
   onBriefChange: (value: string) => void;
   subscriptionTier: SubscriptionTier;
+  freeReportsRemaining: number | null;
   isAuthenticated: boolean;
   signingIn: boolean;
-  checkingSimilarity: boolean;
-  similarityResult: SimilarityCheckResponse | null;
-  runningAdvanced: boolean;
+  runningAnalysis: boolean;
   stepStates: Record<1 | 2 | 3 | 4, StepState>;
   error: string | null;
-  onCheckSimilarity: () => void;
-  onRunAdvancedAnalysis: () => void;
+  onRunAnalysis: () => void;
+  onOpenSubscription: () => void;
   onSignIn: () => void;
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
-
-function SimilarityRing({ pct }: { pct: number }) {
-  const r = 14;
-  const c = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(100, pct));
-  const strokeDashoffset = c - (clamped / 100) * c;
-
-  return (
-    <svg viewBox="0 0 36 36" className="h-9 w-9 -rotate-90 shrink-0">
-      <circle
-        cx="18"
-        cy="18"
-        r={r}
-        fill="none"
-        strokeWidth="3.5"
-        className="stroke-slate-200 dark:stroke-slate-800"
-      />
-      <motion.circle
-        cx="18"
-        cy="18"
-        r={r}
-        fill="none"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        className="stroke-blue-600 dark:stroke-sky-400"
-        strokeDasharray={c}
-        initial={{ strokeDashoffset: c }}
-        animate={{ strokeDashoffset }}
-        transition={{ duration: 0.75, ease: EASE_OUT_EXPO }}
-      />
-    </svg>
-  );
-}
 
 export function BriefComposer({
   language,
   brief,
   onBriefChange,
   subscriptionTier,
+  freeReportsRemaining,
   isAuthenticated,
   signingIn,
-  checkingSimilarity,
-  similarityResult,
-  runningAdvanced,
+  runningAnalysis,
   stepStates,
   error,
-  onCheckSimilarity,
-  onRunAdvancedAnalysis,
+  onRunAnalysis,
+  onOpenSubscription,
   onSignIn,
 }: BriefComposerProps) {
   const t = UI_COPY[language];
   const trimmedLen = brief.trim().length;
   const isReady = trimmedLen >= 20;
-  const busy = checkingSimilarity || runningAdvanced;
-  const resultPanelRef = useRef<HTMLDivElement | null>(null);
+  const isFreeExhausted =
+    subscriptionTier !== 'pro' &&
+    freeReportsRemaining !== null &&
+    freeReportsRemaining <= 0;
 
   const { scrollY } = useScroll();
   const titleScale = useTransform(scrollY, [0, 150], [1, 0.72]);
   const scrimOpacity = useTransform(scrollY, [25, 110], [0, 1]);
   const taglineOpacity = useTransform(scrollY, [0, 90], [1, 0]);
   const taglineY = useTransform(scrollY, [0, 90], [0, -10]);
-
-  useEffect(() => {
-    if (similarityResult && resultPanelRef.current) {
-      resultPanelRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-      });
-    }
-  }, [similarityResult]);
-
-  const DirectionalArrow = language === 'fa' ? ArrowLeft : ArrowRight;
 
   const completedSteps = ([1, 2, 3, 4] as const).filter(
     (s) => stepStates[s] === 'done'
@@ -256,7 +196,7 @@ export function BriefComposer({
                 rows={6}
                 fullWidth
                 variant="secondary"
-                disabled={busy}
+                disabled={runningAnalysis}
                 value={brief}
                 onChange={(e) => onBriefChange(e.target.value)}
                 placeholder={t.briefPlaceholder}
@@ -279,11 +219,7 @@ export function BriefComposer({
                         <Button
                           size="sm"
                           variant="danger-soft"
-                          onPress={
-                            runningAdvanced
-                              ? onRunAdvancedAnalysis
-                              : onCheckSimilarity
-                          }
+                          onPress={onRunAnalysis}
                         >
                           {t.retry}
                         </Button>
@@ -295,159 +231,63 @@ export function BriefComposer({
 
               <Separator className="my-5" />
 
-              <div className="flex justify-center">
-                <Button
-                  size="lg"
-                  variant="primary"
-                  isDisabled={!isReady || busy}
-                  onPress={onCheckSimilarity}
-                  className="bg-blue-600 px-9 font-semibold text-white hover:bg-blue-700"
-                >
-                  {checkingSimilarity ? (
-                    <Spinner size="sm" color="current" />
+              <div className="flex flex-col items-center gap-3.5">
+                {subscriptionTier !== 'pro' && (
+                  <p
+                    className={`text-center text-xs leading-relaxed ${
+                      isFreeExhausted
+                        ? 'font-semibold text-amber-700 dark:text-amber-300'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {isFreeExhausted ? t.freeCreditUsed : t.freeCreditAvailable}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  {isFreeExhausted ? (
+                    <Button
+                      size="lg"
+                      variant="primary"
+                      isDisabled={runningAnalysis}
+                      onPress={isReady ? onRunAnalysis : onOpenSubscription}
+                      className="bg-blue-600 px-9 font-semibold text-white hover:bg-blue-700"
+                    >
+                      <Lock className="h-4 w-4 shrink-0" />
+                      <span>{t.upgradeToPro}</span>
+                    </Button>
                   ) : (
-                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <Button
+                      size="lg"
+                      variant="primary"
+                      isDisabled={!isReady || runningAnalysis}
+                      onPress={onRunAnalysis}
+                      className="bg-blue-600 px-9 font-semibold text-white hover:bg-blue-700"
+                    >
+                      {runningAnalysis ? (
+                        <Spinner size="sm" color="current" />
+                      ) : (
+                        <Sparkles className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>
+                        {runningAnalysis ? t.runningButton : t.submitButton}
+                      </span>
+                    </Button>
                   )}
-                  <span>
-                    {checkingSimilarity ? t.checkingSimilarity : t.submitButton}
-                  </span>
-                </Button>
+                </div>
+
+                {!isReady && !isFreeExhausted && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.charMinimumHint}
+                  </p>
+                )}
               </div>
             </Card.Content>
           </Card>
 
-          {/* Single-Panel Similarity Response (Free + Pro) */}
-          <AnimatePresence mode="wait">
-            {similarityResult && !runningAdvanced && (
-              <motion.div
-                key={similarityResult.brief}
-                ref={resultPanelRef}
-                initial={{ opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
-              >
-                <Card className="card-creative border border-amber-300/85 bg-white/95 p-6 sm:p-8 dark:border-amber-400/30 dark:bg-slate-900/95">
-                  <Card.Content className="p-0">
-                    <div className="flex items-baseline justify-between gap-4 border-b border-slate-200/80 pb-4 dark:border-slate-800">
-                      <h2 className="text-lg font-bold text-slate-950 dark:text-slate-50">
-                        {t.similarityPanelTitle}
-                      </h2>
-                      <Chip size="sm" color="accent" variant="soft">
-                        <Chip.Label className="font-mono tabular-nums">
-                          {similarityResult.matches.length}{' '}
-                          {language === 'fa' ? 'مورد' : 'matches'}
-                        </Chip.Label>
-                      </Chip>
-                    </div>
-
-                    {similarityResult.matches.length === 0 ? (
-                      <p className="py-6 text-sm text-slate-600 dark:text-slate-400">
-                        {t.noSimilarProjects}
-                      </p>
-                    ) : (
-                      <div className="mt-5">
-                        <SimilaritySpectrumRuler
-                          language={language}
-                          matches={similarityResult.matches}
-                        />
-
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                          <div className="flex items-center justify-between py-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                            <span>{t.similarityColName}</span>
-                            <span>{t.similarityColScore}</span>
-                          </div>
-                          {similarityResult.matches.map((match, idx) => {
-                            const pct = Math.round(match.similarity * 100);
-                            return (
-                              <motion.div
-                                key={match.id}
-                                initial={{ opacity: 0, y: 8 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{
-                                  duration: 0.35,
-                                  delay: idx * 0.07,
-                                  ease: EASE_OUT_EXPO,
-                                }}
-                                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-                              >
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-base font-bold text-slate-950 dark:text-slate-50">
-                                    {match.name}
-                                  </span>
-                                  {match.marketOrigin && (
-                                    <Chip
-                                      size="sm"
-                                      color={
-                                        match.marketOrigin === 'iranian'
-                                          ? 'accent'
-                                          : 'default'
-                                      }
-                                      variant="soft"
-                                    >
-                                      <Chip.Label>
-                                        {match.marketOrigin === 'iranian'
-                                          ? t.originIranian
-                                          : t.originGlobal}
-                                      </Chip.Label>
-                                    </Chip>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-3.5 shrink-0">
-                                  <Meter
-                                    aria-label={match.name}
-                                    value={Math.max(5, pct)}
-                                    color="accent"
-                                    size="sm"
-                                    className="w-40 sm:w-52"
-                                  >
-                                    <Meter.Track>
-                                      <Meter.Fill />
-                                    </Meter.Track>
-                                  </Meter>
-
-                                  <SimilarityRing pct={pct} />
-
-                                  <span className="w-12 text-end text-base font-bold text-blue-700 dark:text-sky-400">
-                                    <AnimatedNumber value={pct} suffix="%" />
-                                  </span>
-                                </div>
-                              </motion.div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    <Separator className="my-5" />
-                    <div className="flex flex-col justify-between gap-4 rounded-xl border border-sky-200/80 bg-sky-50/70 p-4 sm:flex-row sm:items-center dark:border-sky-500/25 dark:bg-sky-950/30">
-                      <p className="max-w-lg text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                        {t.advancedAnalysisSubtext}
-                      </p>
-
-                      <Button
-                        size="md"
-                        variant="primary"
-                        onPress={onRunAdvancedAnalysis}
-                        className="shrink-0 bg-rose-600 font-semibold text-white hover:bg-rose-700"
-                      >
-                        {subscriptionTier !== 'pro' && (
-                          <Lock className="h-3.5 w-3.5 text-amber-200" />
-                        )}
-                        <span>{t.advancedAnalysisButton}</span>
-                        <DirectionalArrow className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </Card.Content>
-                </Card>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
           {/* Live 4-Step Pipeline Rail */}
           <AnimatePresence>
-            {runningAdvanced && (
+            {runningAnalysis && (
               <motion.div
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}

@@ -4,7 +4,13 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
-import { updateUserSubscription } from './src/db/users.ts';
+import {
+  claimFreeReportSlot,
+  FREE_REPORT_LIMIT,
+  getEffectiveFreeReportsUsed,
+  refundFreeReportSlot,
+  updateUserSubscription,
+} from './src/db/users.ts';
 import {
   deleteUserReport,
   getUserReportById,
@@ -14,14 +20,10 @@ import {
 } from './src/db/reports.ts';
 import { fetchDatabaseExplorerData } from './src/db/explorer.ts';
 import { ensureDatabaseSeeded } from './src/server/seed.ts';
-import {
-  extractStructuredIntent,
-  findSimilarProjectsByKeywords,
-  runValidationPipeline,
-} from './src/server/pipeline.ts';
+import { runValidationPipeline } from './src/server/pipeline.ts';
+import { redactReportForFreeUser } from './src/server/report-paywall.ts';
 import {
   formatGeminiUserError,
-  isTransientOverloadError,
 } from './src/server/gemini.ts';
 import type {
   AnalysisMode,
@@ -35,17 +37,28 @@ const __dirname = path.dirname(__filename);
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function serializeUserProfile(dbUser: NonNullable<AuthRequest['dbUser']>) {
+function serializeUserProfile(
+  dbUser: NonNullable<AuthRequest['dbUser']>,
+  effectiveFreeUsed?: number
+) {
+  const tier = dbUser.subscriptionTier === 'pro' ? 'pro' : 'free';
+  const used =
+    effectiveFreeUsed !== undefined
+      ? effectiveFreeUsed
+      : Number(dbUser.freeReportsUsed ?? 0);
   return {
     uid: dbUser.uid,
     email: dbUser.email,
     displayName: dbUser.displayName,
     photoUrl: dbUser.photoUrl,
-    subscriptionTier: dbUser.subscriptionTier === 'pro' ? 'pro' : 'free',
+    subscriptionTier: tier,
     subscriptionPlan: dbUser.subscriptionPlan ?? null,
     subscriptionUpdatedAt: dbUser.subscriptionUpdatedAt
       ? dbUser.subscriptionUpdatedAt.toISOString()
       : null,
+    freeReportsUsed: used,
+    freeReportsRemaining:
+      tier === 'pro' ? null : Math.max(0, FREE_REPORT_LIMIT - used),
   };
 }
 
@@ -64,7 +77,11 @@ async function startServer() {
       if (!req.dbUser) {
         return res.status(401).json({ error: 'Unauthorized' });
       }
-      res.json({ user: serializeUserProfile(req.dbUser) });
+      const effectiveUsed = await getEffectiveFreeReportsUsed(
+        req.dbUser.uid,
+        req.dbUser.freeReportsUsed
+      );
+      res.json({ user: serializeUserProfile(req.dbUser, effectiveUsed) });
     } catch (error: any) {
       console.error('Failed to load profile:', error);
       res.status(500).json({ error: error.message || 'Failed to load profile' });
@@ -103,7 +120,11 @@ async function startServer() {
         return res.status(404).json({ error: 'User not found' });
       }
 
-      res.json({ user: serializeUserProfile(updated) });
+      const effectiveUsed = await getEffectiveFreeReportsUsed(
+        updated.uid,
+        updated.freeReportsUsed
+      );
+      res.json({ user: serializeUserProfile(updated, effectiveUsed) });
     } catch (error: any) {
       console.error('Failed to update subscription:', error);
       res
@@ -126,10 +147,10 @@ async function startServer() {
     }
   });
 
-  // Load single saved report
+  // Load single saved report (redacts Sections 3+ server-side if user is on Free tier)
   app.get('/api/reports/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
-      if (!req.user?.uid) {
+      if (!req.user?.uid || !req.dbUser) {
         return res.status(401).json({ error: 'Unauthorized' });
       }
       const reportId = String(req.params.id ?? '');
@@ -141,7 +162,11 @@ async function startServer() {
       if (!report) {
         return res.status(404).json({ error: 'Report not found' });
       }
-      res.json({ report });
+      const payloadReport =
+        req.dbUser.subscriptionTier === 'pro'
+          ? { ...report, isPreviewLocked: false }
+          : redactReportForFreeUser(report);
+      res.json({ report: payloadReport });
     } catch (error: any) {
       console.error('Failed to fetch report:', error);
       res.status(500).json({ error: error.message || 'Failed to load report' });
@@ -223,67 +248,7 @@ async function startServer() {
     }
   });
 
-  // Quick Idea Similarity Check (Free & Pro): Returns ONLY matched project names & idea similarity scores
-  app.post(
-    '/api/similarity-check',
-    requireAuth,
-    async (req: AuthRequest, res) => {
-      if (!req.user?.uid || !req.dbUser) {
-        return res.status(401).json({ error: 'Unauthorized' });
-      }
-
-      const { brief, language } = req.body as {
-        brief?: string;
-        language?: string;
-      };
-
-      const trimmedBrief = (brief ?? '').trim();
-      if (trimmedBrief.length < 20) {
-        return res.status(400).json({
-          error:
-            language === 'en'
-              ? 'Please enter at least 20 characters describing your startup idea.'
-              : 'لطفاً حداقل ۲۰ کاراکتر درباره ایده استارتاپ خود بنویسید.',
-        });
-      }
-      if (trimmedBrief.length > 6000) {
-        return res.status(400).json({
-          error:
-            language === 'en'
-              ? 'Brief exceeds maximum length of 6,000 characters.'
-              : 'متن شرح ایده نباید بیش از ۶٬۰۰۰ کاراکتر باشد.',
-        });
-      }
-
-      try {
-        await ensureDatabaseSeeded();
-        const intent = await extractStructuredIntent(trimmedBrief);
-        const matchResult = await findSimilarProjectsByKeywords({
-          seoKeywords: intent.seo_keywords,
-          coreProblem: intent.core_problem,
-          limit: 5,
-        });
-
-        res.json({
-          brief: trimmedBrief,
-          matches: matchResult.companies.map((c) => ({
-            id: c.id,
-            name: c.name,
-            similarity: c.similarity,
-            marketOrigin: c.marketOrigin,
-          })),
-        });
-      } catch (error: any) {
-        console.error('Similarity check error:', error);
-        const lang = language === 'en' ? 'en' : 'fa';
-        res.status(isTransientOverloadError(error) ? 503 : 500).json({
-          error: formatGeminiUserError(error, lang),
-        });
-      }
-    }
-  );
-
-  // Full 4-Step Advanced Analysis Pipeline (Pro Subscribers Only, SSE)
+  // Full 4-Step Validation Pipeline (Pro unlimited; Free accounts get 1 free preview-locked run)
   app.post('/api/validate', requireAuth, async (req: AuthRequest, res) => {
     if (!req.user?.uid || !req.dbUser) {
       return res.status(401).json({ error: 'Unauthorized' });
@@ -292,7 +257,6 @@ async function startServer() {
     const { brief, language } = req.body as {
       brief?: string;
       language?: string;
-      analysisMode?: string;
     };
 
     const trimmedBrief = (brief ?? '').trim();
@@ -314,16 +278,21 @@ async function startServer() {
     }
 
     const resolvedLanguage: Language = language === 'en' ? 'en' : 'fa';
+    const isPro = req.dbUser.subscriptionTier === 'pro';
 
-    // SERVER-SIDE SUBSCRIPTION GATE: Advanced Analysis never triggers for Free users
-    if (req.dbUser.subscriptionTier !== 'pro') {
-      return res.status(403).json({
-        code: 'PRO_REQUIRED',
-        error:
-          resolvedLanguage === 'en'
-            ? 'Advanced Analysis requires an active Pro subscription.'
-            : 'تحلیل پیشرفته ویژه کاربران دارای اشتراک پرو است.',
-      });
+    // SERVER-SIDE ALLOWANCE GATE: Free accounts receive exactly 1 free validation run
+    let claimedFreeSlot = false;
+    if (!isPro) {
+      claimedFreeSlot = await claimFreeReportSlot(req.user.uid);
+      if (!claimedFreeSlot) {
+        return res.status(403).json({
+          code: 'FREE_LIMIT_REACHED',
+          error:
+            resolvedLanguage === 'en'
+              ? 'You have already used your 1 free analysis. Upgrade to Pro for unlimited full reports.'
+              : 'شما از تنها تحلیل رایگان حساب خود استفاده کرده‌اید. برای تحلیل‌های نامحدود و کامل، اشتراک پرو را فعال کنید.',
+        });
+      }
     }
 
     const resolvedMode: AnalysisMode = 'extra';
@@ -347,7 +316,7 @@ async function startServer() {
     }, 8000);
 
     try {
-      // Ensure market database tables & pgvector embeddings are populated lazily if empty
+      // Ensure benchmark/trend tables are populated lazily if empty
       await ensureDatabaseSeeded();
 
       const pipelineOutput = await runValidationPipeline({
@@ -374,9 +343,17 @@ async function startServer() {
         finalReport: pipelineOutput.finalReport,
       });
 
-      sendEvent('complete', { report: saved });
+      // Full report is stored in PostgreSQL; redact Sections 3+ server-side for Free accounts
+      const reportForClient = isPro
+        ? { ...saved, isPreviewLocked: false }
+        : redactReportForFreeUser(saved);
+
+      sendEvent('complete', { report: reportForClient });
       res.end();
     } catch (error: any) {
+      if (claimedFreeSlot && req.user?.uid) {
+        await refundFreeReportSlot(req.user.uid);
+      }
       console.error('Validation pipeline error:', error);
       const rawMsg = formatGeminiUserError(error, resolvedLanguage);
       sendEvent('pipeline_error', { error: rawMsg });

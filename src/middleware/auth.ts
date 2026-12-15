@@ -12,6 +12,7 @@ export interface DbUserRecord {
   subscriptionTier: string;
   subscriptionPlan: string | null;
   subscriptionUpdatedAt: Date | null;
+  freeReportsUsed: number;
   createdAt: Date;
 }
 

@@ -72,22 +72,23 @@ export const UI_COPY = {
     modeExtra: 'تحلیل پیشرفته (Extra)',
     modeExtraDesc: 'بازیابی عمیق‌تر، ماتریس جایگاه‌یابی، تحلیل ریسک و سوالات سرمایه‌گذار',
     proOnlyTag: 'ویژه پرو',
-    submitButton: 'بررسی ایده',
-    checkingSimilarity: 'در حال بررسی شباهت ایده...',
-    runningButton: 'در حال اجرای تحلیل پیشرفته...',
-    similarityPanelTitle: 'پروژه‌های مشابه در دیتابیس بازار',
-    similarityColName: 'نام پروژه',
-    similarityColScore: 'میزان شباهت ایده',
-    noSimilarProjects:
-      'هیچ پروژه بسیار مشابهی برای این ایده در دیتابیس یافت نشد.',
-    advancedAnalysisButton: 'تحلیل پیشرفته',
-    advancedAnalysisSubtext:
-      'مشاهده گزارش کامل بازار، جدول مقایسه رقبا، شکایات واقعی کاربران، استک فنی پیشنهادی، تحلیل پیش‌ازمرگ و سوالات سرمایه‌گذاران در صفحه اختصاصی گزارش.',
-    charMinimumHint: 'حداقل ۲۰ کاراکتر برای شروع بررسی لازم است',
-    authGateTitle: 'برای بررسی ایده و دسترسی به گزارش‌ها وارد شوید',
+    submitButton: 'بررسی و تحلیل ایده',
+    runningButton: 'در حال اجرای تحلیل کامل...',
+    freeCreditAvailable:
+      '۱ تحلیل رایگان هدیه باقی‌مانده · بخش‌های ۱ و ۲ کامل + پیش‌نمایش بخش‌های ۳ تا ۵',
+    freeCreditUsed:
+      'سهمیه ۱ تحلیل رایگان شما استفاده شده است · برای تحلیل‌های نامحدود و کامل، اشتراک پرو را فعال کنید',
+    unlockSectionTitle: 'ادامه این بخش ویژه اشتراک پرو است',
+    unlockSectionDesc:
+      'بخش‌های ۱ و ۲ به‌صورت کامل در دسترس شماست. با ارتقا به پرو، تمام پاسخ‌های بخش‌های ۳ تا ۵ همین گزارش بلافاصله بدون نیاز به اجرای مجدد باز می‌شود.',
+    unlockWithProBtn: 'باز کردن کامل با اشتراک پرو',
+    previewOnlyTag: 'پیش‌نمایش (پاسخ اول)',
+    lockedMoreItems: 'مورد قفل‌شده دیگر در این بخش',
+    charMinimumHint: 'حداقل ۲۰ کاراکتر برای شروع تحلیل لازم است',
+    authGateTitle: 'برای تحلیل ایده و دسترسی به گزارش‌ها وارد شوید',
     authGateBody:
-      'بررسی شباهت ایده، گزارش‌های تحلیل پیشرفته و وضعیت اشتراک پرو شما به‌صورت امن روی حساب گوگل شما ذخیره می‌شود.',
-    pipelineTitle: 'پیشرفت پایپ‌لاین تحلیل پیشرفته',
+      'هر حساب رایگان ۱ تحلیل کامل ایده هدیه می‌گیرد (بخش‌های ۱ و ۲ کامل + پیش‌نمایش بخش‌های ۳ تا ۵). گزارش‌ها و وضعیت اشتراک پرو به‌صورت امن روی حساب گوگل شما ذخیره می‌شود.',
+    pipelineTitle: 'پیشرفت پایپ‌لاین تحلیل ایده',
     steps: {
       1: '۱. استخراج کلمات کلیدی ایده، کوئری‌های جستجو و نیازمندی فنی',
       2: '۲. خزش لحظه‌ای وب و اپ‌استورها با کلمات کلیدی و پردازش نتایج',
@@ -184,27 +185,27 @@ export const UI_COPY = {
     deleteReport: 'حذف گزارش',
     modalTitle: 'اشتراک پرو «میگیره؟»',
     modalSubtitle:
-      'دسترسی به تحلیل پیشرفته با گزارش کامل بازار، شکایات کاربران، استک فنی و ماتریس ریسک.',
+      'باز کردن کامل بخش‌های ۳ تا ۵ در گزارش‌های ذخیره‌شده و اجرای نامحدود تحلیل کامل بازار و ریسک.',
     billingMonthly: 'ماهانه',
     billingAnnual: 'سالانه (۲۰٪ تخفیف)',
     freePlanName: 'رایگان',
-    proPlanName: 'پرو (تحلیل پیشرفته)',
+    proPlanName: 'پرو (دسترسی کامل)',
     perMonth: '/ ماه',
     currentPlan: 'پلن فعلی شما',
     activatePro: 'فعال‌سازی اشتراک پرو',
     switchToFree: 'تغییر به پلن رایگان',
     updatingPlan: 'در حال بروزرسانی...',
     billingNote:
-      'وضعیت اشتراک بلافاصله در دیتابیس PostgreSQL ثبت می‌شود و دسترسی سروری به تحلیل پیشرفته را کنترل می‌کند.',
+      'وضعیت اشتراک بلافاصله در دیتابیس PostgreSQL ثبت می‌شود و گزارش‌های قفل‌شده شما بدون نیاز به اجرای مجدد باز می‌شوند.',
     freeFeatures: [
-      'جستجوی برداری پروژه‌های مشابه بر اساس ایده و رفتار',
-      'نمایش نام پروژه‌های مشابه و درصد شباهت ایده در همان صفحه',
-      'بدون محدودیت در تست ایده‌های اولیه',
+      '۱ تحلیل کامل ایده به صورت رایگان برای هر حساب',
+      'دسترسی کامل به بخش ۱ (حکم نهایی) و بخش ۲ (رقبا و شکاف بازار)',
+      'پیش‌نمایش پاسخ اول در بخش‌های ۳، ۴ و ۵ (بقیه موارد قفل است)',
     ],
     proFeatures: [
-      'همه امکانات رایگان + خزش زنده و لحظه‌ای وب و بازار بر اساس کلمات کلیدی ایده',
-      'مقایسه کامل رقبا، شکایات واقعی کاربران و علل موفقیت یا شکست',
-      'استک فنی پیشنهادی، ابزارهای اجرایی و محدودیت‌های فنی',
+      'تحلیل نامحدود ایده‌ها با خزش زنده و لحظه‌ای وب و اپ‌استورها',
+      'باز شدن کامل بخش‌های ۳ تا ۵ در تمام گزارش‌های جدید و ذخیره‌شده',
+      'پرسونا، شکایات واقعی کاربران، استک فنی پیشنهادی و محدودیت‌های اجرایی',
       'ماتریس جایگاه‌یابی، تحلیل Pre-Mortem و پاسخ به سوالات سرمایه‌گذاران',
     ],
     retry: 'تلاش مجدد',
@@ -294,22 +295,23 @@ export const UI_COPY = {
     modeExtra: 'Extra Analysis',
     modeExtraDesc: 'Deeper retrieval, positioning matrix, pre-mortem & investor Q&A',
     proOnlyTag: 'Pro Only',
-    submitButton: 'Check Idea',
-    checkingSimilarity: 'Matching Similar Projects...',
-    runningButton: 'Running Advanced Analysis...',
-    similarityPanelTitle: 'Matched Similar Projects',
-    similarityColName: 'Project Name',
-    similarityColScore: 'Idea Similarity',
-    noSimilarProjects:
-      'No closely similar projects were found in the database for this idea.',
-    advancedAnalysisButton: 'Advanced Analysis',
-    advancedAnalysisSubtext:
-      'Open the full dedicated report page with market viability, competitor comparison, user complaints, recommended stack, pre-mortem risks, and investor Q&A.',
-    charMinimumHint: 'Enter at least 20 characters to check idea similarity',
-    authGateTitle: 'Sign in to check your idea and save research history',
+    submitButton: 'Analyze Idea',
+    runningButton: 'Running Full Analysis...',
+    freeCreditAvailable:
+      '1 free full analysis remaining · Full Sections 1–2 + preview of Sections 3–5',
+    freeCreditUsed:
+      'Your 1 free analysis has been used · Upgrade to Pro for unlimited full reports',
+    unlockSectionTitle: 'Unlock the rest of this section with Pro',
+    unlockSectionDesc:
+      'Sections 1 and 2 are completely open. Upgrade to Pro to immediately reveal all of Sections 3–5 on this saved report with no re-run required.',
+    unlockWithProBtn: 'Unlock Full Report with Pro',
+    previewOnlyTag: 'Preview (First Answer)',
+    lockedMoreItems: 'more locked items in this section',
+    charMinimumHint: 'Enter at least 20 characters to run an analysis',
+    authGateTitle: 'Sign in to analyze your idea and save research history',
     authGateBody:
-      'Your similarity checks, full Advanced Analysis reports, and Pro subscription status are securely tied to your Google account in PostgreSQL.',
-    pipelineTitle: 'Advanced Analysis Pipeline Progress',
+      'Every free account includes 1 full idea validation (complete Sections 1–2 + preview of Sections 3–5), securely saved to your Google account.',
+    pipelineTitle: 'Idea Validation Pipeline Progress',
     steps: {
       1: '1. Extracting SEO keywords, crawl queries & tech capabilities',
       2: '2. Crawling live web & app sources by keywords and processing results',
@@ -406,27 +408,27 @@ export const UI_COPY = {
     deleteReport: 'Delete report',
     modalTitle: 'میگیره؟ Pro Subscription',
     modalSubtitle:
-      'Unlock the dedicated Advanced Analysis report page with deeper retrieval, competitor comparisons, recommended stack, and pre-mortem risk analysis.',
+      'Unlock Sections 3–5 on your saved report instantly and run unlimited full validations with live crawling.',
     billingMonthly: 'Monthly',
     billingAnnual: 'Annual (Save 20%)',
     freePlanName: 'Free',
-    proPlanName: 'Pro (Advanced Analysis)',
+    proPlanName: 'Pro (Full Access)',
     perMonth: '/ mo',
     currentPlan: 'Current Plan',
     activatePro: 'Activate Pro Plan',
     switchToFree: 'Switch to Free Plan',
     updatingPlan: 'Updating plan...',
     billingNote:
-      'Subscription status is persisted immediately in PostgreSQL and enforced server-side before running Advanced Analysis.',
+      'Subscription status is persisted immediately in PostgreSQL and unlocks Sections 3–5 on all saved reports instantly.',
     freeFeatures: [
-      'Pure keyword-vector matching on project idea & behavior',
-      'Single-panel similarity results on the main page (name + similarity %)',
-      'Unlimited quick idea similarity checks',
+      '1 free full idea validation report per account',
+      'Complete access to Section 1 (Verdict) and Section 2 (Competitors & Gaps)',
+      'First-answer preview of Sections 3, 4 & 5 (remaining details locked)',
     ],
     proFeatures: [
-      'Everything in Free + real-time on-demand web & app crawling by idea keywords',
-      'Side-by-side competitor pros/cons, user complaints & post-mortems',
-      'Recommended tech stack, tooling picks & architectural limits',
+      'Unlimited idea analyses with live on-demand web & app crawling',
+      'Full access to Sections 3–5 across all new and previously saved reports',
+      'Buyer persona, verbatim user complaints, recommended stack & tech limits',
       'Positioning matrix, pre-mortem risks & investor objection rebuttals',
     ],
     retry: 'Retry',
@@ -537,6 +539,23 @@ export function formatReportAsMarkdown(
     lines.push(`- **${w.title}**: ${w.recurring_complaint} -> ${w.opportunity_angle}`);
   }
   lines.push('');
+
+  if (report.isPreviewLocked) {
+    lines.push(`## 3. Target Persona & Demand Validation (Preview)`);
+    if (r.target_persona_and_demand.buyer_persona) {
+      lines.push(r.target_persona_and_demand.buyer_persona);
+    }
+    if (r.target_persona_and_demand.purchase_triggers[0]) {
+      lines.push(`- ${r.target_persona_and_demand.purchase_triggers[0]}`);
+    }
+    lines.push('');
+    lines.push(
+      lang === 'fa'
+        ? '> ادامه بخش‌های ۳، ۴ و ۵ با اشتراک پرو باز می‌شود.'
+        : '> Remaining details in Sections 3, 4, and 5 unlock with a Pro subscription.'
+    );
+    return lines.join('\n');
+  }
 
   lines.push(`## 3. Target Persona & Demand Validation`);
   lines.push(r.target_persona_and_demand.buyer_persona);

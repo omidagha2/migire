@@ -13,7 +13,6 @@ import type {
   Language,
   ReportHistoryItem,
   SavedValidationReport,
-  SimilarityCheckResponse,
   SubscriptionPlan,
   SubscriptionTier,
 } from './types/validation.ts';
@@ -37,6 +36,7 @@ function WorkspaceApp() {
     signInWithGoogle,
     signOut,
     authFetch,
+    refreshProfile,
     updateSubscription,
   } = useAuth();
 
@@ -52,7 +52,7 @@ function WorkspaceApp() {
 
   const [subscriptionModalOpen, setSubscriptionModalOpen] = useState(false);
   const [dbExplorerOpen, setDbExplorerOpen] = useState(false);
-  const [pendingAdvancedBrief, setPendingAdvancedBrief] = useState<
+  const [pendingAnalysisBrief, setPendingAnalysisBrief] = useState<
     string | null
   >(null);
   const bottomLeftClicksRef = useRef(0);
@@ -66,11 +66,7 @@ function WorkspaceApp() {
   const [reportLoading, setReportLoading] = useState(false);
 
   const [brief, setBrief] = useState('');
-  const [checkingSimilarity, setCheckingSimilarity] = useState(false);
-  const [similarityResult, setSimilarityResult] =
-    useState<SimilarityCheckResponse | null>(null);
-
-  const [runningAdvanced, setRunningAdvanced] = useState(false);
+  const [runningAnalysis, setRunningAnalysis] = useState(false);
   const [stepStates, setStepStates] =
     useState<Record<1 | 2 | 3 | 4, StepState>>(INITIAL_STEPS);
   const [pipelineError, setPipelineError] = useState<string | null>(null);
@@ -78,6 +74,12 @@ function WorkspaceApp() {
   const t = UI_COPY[language];
   const subscriptionTier: SubscriptionTier = profile?.subscriptionTier ?? 'free';
   const subscriptionPlan: SubscriptionPlan = profile?.subscriptionPlan ?? null;
+  const freeReportsRemaining: number | null =
+    profile?.freeReportsRemaining !== undefined
+      ? profile.freeReportsRemaining
+      : subscriptionTier === 'pro'
+      ? null
+      : 1;
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -100,7 +102,6 @@ function WorkspaceApp() {
     if (!firebaseUser) {
       setHistory([]);
       setActiveReport(null);
-      setSimilarityResult(null);
       return;
     }
     setHistoryLoading(true);
@@ -172,55 +173,23 @@ function WorkspaceApp() {
     [firebaseUser, authFetch]
   );
 
-  const runSimilarityCheck = useCallback(async () => {
-    const targetBrief = brief.trim();
-    if (targetBrief.length < 20) return;
-
-    setCheckingSimilarity(true);
-    setPipelineError(null);
-    setSimilarityResult(null);
-
-    try {
-      const res = await authFetch('/api/similarity-check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          brief: targetBrief,
-          language,
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || 'Similarity check failed');
-      }
-
-      setSimilarityResult(data as SimilarityCheckResponse);
-    } catch (err) {
-      setPipelineError(
-        err instanceof Error ? err.message : 'Similarity check failed'
-      );
-    } finally {
-      setCheckingSimilarity(false);
-    }
-  }, [brief, language, authFetch]);
-
-  const runAdvancedAnalysis = useCallback(
+  const runAnalysis = useCallback(
     async (overrideBrief?: string, bypassTierCheck = false) => {
-      const targetBrief = (
-        overrideBrief ??
-        similarityResult?.brief ??
-        brief
-      ).trim();
+      const targetBrief = (overrideBrief ?? brief).trim();
       if (targetBrief.length < 20) return;
 
-      if (!bypassTierCheck && subscriptionTier !== 'pro') {
-        setPendingAdvancedBrief(targetBrief);
+      if (
+        !bypassTierCheck &&
+        subscriptionTier !== 'pro' &&
+        freeReportsRemaining !== null &&
+        freeReportsRemaining <= 0
+      ) {
+        setPendingAnalysisBrief(targetBrief);
         setSubscriptionModalOpen(true);
         return;
       }
 
-      setRunningAdvanced(true);
+      setRunningAnalysis(true);
       setPipelineError(null);
       setActiveReport(null);
       setStepStates({ 1: 'running', 2: 'pending', 3: 'pending', 4: 'pending' });
@@ -237,13 +206,17 @@ function WorkspaceApp() {
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
-          if (res.status === 403 && data.code === 'PRO_REQUIRED') {
-            setPendingAdvancedBrief(targetBrief);
+          if (
+            res.status === 403 &&
+            (data.code === 'FREE_LIMIT_REACHED' || data.code === 'PRO_REQUIRED')
+          ) {
+            setPendingAnalysisBrief(targetBrief);
             setSubscriptionModalOpen(true);
             setPipelineError(data.error || null);
+            await refreshProfile().catch(() => {});
             return;
           }
-          throw new Error(data.error || 'Advanced analysis failed');
+          throw new Error(data.error || 'Analysis failed');
         }
 
         if (!res.body) {
@@ -299,9 +272,10 @@ function WorkspaceApp() {
                 },
                 ...prev.filter((item) => item.id !== saved.id),
               ]);
+              refreshProfile().catch(() => {});
             } else if (eventName === 'pipeline_error') {
               throw new Error(
-                payload.error || 'Pipeline error during advanced analysis'
+                payload.error || 'Pipeline error during analysis'
               );
             }
           }
@@ -316,33 +290,50 @@ function WorkspaceApp() {
         }
       } catch (err) {
         setPipelineError(
-          err instanceof Error ? err.message : 'Advanced analysis failed'
+          err instanceof Error ? err.message : 'Analysis failed'
         );
       } finally {
-        setRunningAdvanced(false);
+        setRunningAnalysis(false);
       }
     },
-    [brief, similarityResult, subscriptionTier, authFetch, language]
+    [
+      brief,
+      subscriptionTier,
+      freeReportsRemaining,
+      authFetch,
+      language,
+      refreshProfile,
+    ]
   );
 
   const handleRerunExtra = useCallback(
     (rawBrief: string) => {
       setBrief(rawBrief);
-      runAdvancedAnalysis(rawBrief);
+      runAnalysis(rawBrief);
     },
-    [runAdvancedAnalysis]
+    [runAnalysis]
   );
 
   const handleUpdateSubscription = useCallback(
     async (tier: SubscriptionTier, plan?: SubscriptionPlan) => {
       await updateSubscription(tier, plan);
-      if (tier === 'pro' && pendingAdvancedBrief) {
-        const queuedBrief = pendingAdvancedBrief;
-        setPendingAdvancedBrief(null);
-        await runAdvancedAnalysis(queuedBrief, true);
+      if (tier === 'pro' && pendingAnalysisBrief) {
+        const queuedBrief = pendingAnalysisBrief;
+        setPendingAnalysisBrief(null);
+        await runAnalysis(queuedBrief, true);
+        return;
+      }
+      if (activeReport) {
+        await handleSelectReport(activeReport.id);
       }
     },
-    [updateSubscription, pendingAdvancedBrief, runAdvancedAnalysis]
+    [
+      updateSubscription,
+      pendingAnalysisBrief,
+      runAnalysis,
+      activeReport,
+      handleSelectReport,
+    ]
   );
 
   const handleBottomLeftTrigger = useCallback(() => {
@@ -394,7 +385,7 @@ function WorkspaceApp() {
           onSignIn={signInWithGoogle}
           onSignOut={signOut}
           onOpenSubscription={() => {
-            setPendingAdvancedBrief(null);
+            setPendingAnalysisBrief(null);
             setSubscriptionModalOpen(true);
           }}
           onSelectReport={handleSelectReport}
@@ -453,25 +444,19 @@ function WorkspaceApp() {
                 <BriefComposer
                   language={language}
                   brief={brief}
-                  onBriefChange={(val) => {
-                    setBrief(val);
-                    if (
-                      similarityResult &&
-                      val.trim() !== similarityResult.brief
-                    ) {
-                      setSimilarityResult(null);
-                    }
-                  }}
+                  onBriefChange={setBrief}
                   subscriptionTier={subscriptionTier}
+                  freeReportsRemaining={freeReportsRemaining}
                   isAuthenticated={Boolean(firebaseUser)}
                   signingIn={signingIn}
-                  checkingSimilarity={checkingSimilarity}
-                  similarityResult={similarityResult}
-                  runningAdvanced={runningAdvanced}
+                  runningAnalysis={runningAnalysis}
                   stepStates={stepStates}
                   error={pipelineError}
-                  onCheckSimilarity={runSimilarityCheck}
-                  onRunAdvancedAnalysis={() => runAdvancedAnalysis()}
+                  onRunAnalysis={() => runAnalysis()}
+                  onOpenSubscription={() => {
+                    setPendingAnalysisBrief(null);
+                    setSubscriptionModalOpen(true);
+                  }}
                   onSignIn={signInWithGoogle}
                 />
               )}
@@ -483,7 +468,7 @@ function WorkspaceApp() {
           open={subscriptionModalOpen}
           onClose={() => {
             setSubscriptionModalOpen(false);
-            setPendingAdvancedBrief(null);
+            setPendingAnalysisBrief(null);
           }}
           language={language}
           currentTier={subscriptionTier}
